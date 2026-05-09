@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { LogOut, Loader2, Award, Flame, Zap, Trophy } from "lucide-react";
+import { LogOut, Loader2, Award, Flame, Zap, Trophy, Crown, Settings } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useStats } from "@/hooks/useStats";
+import { useEntitlements } from "@/hooks/useEntitlements";
 
 interface Profile {
   display_name: string | null;
@@ -24,6 +25,7 @@ export default function Profile() {
   const [gamified, setGamified] = useState(false);
   const [busy, setBusy] = useState(false);
   const { stats } = useStats();
+  const { ent, isPremium } = useEntitlements();
   const [badges, setBadges] = useState<{ name: string; description: string; icon: string; earned_at: string }[]>([]);
 
   useEffect(() => {
@@ -147,6 +149,17 @@ export default function Profile() {
         <Button onClick={save} disabled={busy}>
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save changes
         </Button>
+
+        <Button variant={isPremium ? "outline" : "default"} onClick={() => navigate("/app/pricing")}>
+          <Crown className="mr-2 h-4 w-4" />
+          {isPremium ? `${ent.tier} member · Manage` : "Upgrade"}
+        </Button>
+
+        {roles.includes("admin") && (
+          <Button variant="outline" onClick={() => navigate("/admin/plans")}>
+            <Settings className="mr-2 h-4 w-4" /> Manage plans
+          </Button>
+        )}
 
         <Button variant="outline" onClick={handleSignOut}>
           <LogOut className="mr-2 h-4 w-4" /> Sign out
