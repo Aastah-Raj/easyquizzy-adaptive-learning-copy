@@ -90,6 +90,33 @@ export default function Profile() {
         </div>
       )}
 
+      <div className="mt-6 grid grid-cols-3 gap-2">
+        <Stat icon={Zap} label="XP" value={stats?.xp ?? 0} />
+        <Stat icon={Flame} label="Streak" value={stats?.current_streak ?? 0} />
+        <Stat icon={Trophy} label="Level" value={stats?.level ?? 1} />
+      </div>
+
+      <div className="mt-6">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
+          <Award className="h-4 w-4" /> Badges {badges.length > 0 && `(${badges.length})`}
+        </h2>
+        {badges.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+            Take your first quiz to earn badges.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            {badges.map((b) => (
+              <div key={b.name} className="rounded-2xl border border-border bg-card p-3">
+                <Award className="h-5 w-5 text-primary" />
+                <div className="mt-1.5 font-semibold text-sm">{b.name}</div>
+                <div className="text-xs text-muted-foreground">{b.description}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="mt-6 grid gap-4">
         <div className="grid gap-1.5">
           <Label htmlFor="name">Display name</Label>
