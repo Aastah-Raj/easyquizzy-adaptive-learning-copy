@@ -14,6 +14,66 @@ export type Database = {
   }
   public: {
     Tables: {
+      exam_attempts: {
+        Row: {
+          accuracy: number
+          avg_time_ms: number
+          correct_count: number
+          created_at: string
+          duration_seconds: number
+          exam_type: string
+          id: string
+          num_questions: number
+          score: number
+          started_at: string
+          status: string
+          submitted_at: string | null
+          theta: number
+          topic: string | null
+          total: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          accuracy?: number
+          avg_time_ms?: number
+          correct_count?: number
+          created_at?: string
+          duration_seconds?: number
+          exam_type?: string
+          id?: string
+          num_questions: number
+          score?: number
+          started_at?: string
+          status?: string
+          submitted_at?: string | null
+          theta?: number
+          topic?: string | null
+          total?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          accuracy?: number
+          avg_time_ms?: number
+          correct_count?: number
+          created_at?: string
+          duration_seconds?: number
+          exam_type?: string
+          id?: string
+          num_questions?: number
+          score?: number
+          started_at?: string
+          status?: string
+          submitted_at?: string | null
+          theta?: number
+          topic?: string | null
+          total?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
@@ -47,6 +107,120 @@ export type Database = {
         }
         Relationships: []
       }
+      question_bank: {
+        Row: {
+          approved: boolean
+          bloom_level: string | null
+          correct_index: number
+          created_at: string
+          difficulty: number
+          exam_type: string
+          explanation: string | null
+          id: string
+          irt_a: number
+          irt_b: number
+          irt_c: number
+          options: Json
+          question: string
+          skill: string | null
+          source: string | null
+          subtopic: string | null
+          topic: string
+          updated_at: string
+        }
+        Insert: {
+          approved?: boolean
+          bloom_level?: string | null
+          correct_index: number
+          created_at?: string
+          difficulty: number
+          exam_type?: string
+          explanation?: string | null
+          id?: string
+          irt_a?: number
+          irt_b?: number
+          irt_c?: number
+          options: Json
+          question: string
+          skill?: string | null
+          source?: string | null
+          subtopic?: string | null
+          topic: string
+          updated_at?: string
+        }
+        Update: {
+          approved?: boolean
+          bloom_level?: string | null
+          correct_index?: number
+          created_at?: string
+          difficulty?: number
+          exam_type?: string
+          explanation?: string | null
+          id?: string
+          irt_a?: number
+          irt_b?: number
+          irt_c?: number
+          options?: Json
+          question?: string
+          skill?: string | null
+          source?: string | null
+          subtopic?: string | null
+          topic?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      responses: {
+        Row: {
+          attempt_id: string
+          created_at: string
+          difficulty: number
+          id: string
+          is_correct: boolean
+          question_id: string
+          selected_index: number | null
+          time_ms: number
+          user_id: string
+        }
+        Insert: {
+          attempt_id: string
+          created_at?: string
+          difficulty: number
+          id?: string
+          is_correct?: boolean
+          question_id: string
+          selected_index?: number | null
+          time_ms?: number
+          user_id: string
+        }
+        Update: {
+          attempt_id?: string
+          created_at?: string
+          difficulty?: number
+          id?: string
+          is_correct?: boolean
+          question_id?: string
+          selected_index?: number | null
+          time_ms?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "responses_attempt_id_fkey"
+            columns: ["attempt_id"]
+            isOneToOne: false
+            referencedRelation: "exam_attempts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "responses_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "question_bank"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_roles: {
         Row: {
           created_at: string
@@ -64,6 +238,36 @@ export type Database = {
           created_at?: string
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
+          user_id?: string
+        }
+        Relationships: []
+      }
+      user_skill_profile: {
+        Row: {
+          accuracy: number
+          attempts: number
+          bandit_state: Json
+          theta: number
+          topic_mastery: Json
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          accuracy?: number
+          attempts?: number
+          bandit_state?: Json
+          theta?: number
+          topic_mastery?: Json
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          accuracy?: number
+          attempts?: number
+          bandit_state?: Json
+          theta?: number
+          topic_mastery?: Json
+          updated_at?: string
           user_id?: string
         }
         Relationships: []
