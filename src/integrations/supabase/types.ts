@@ -86,6 +86,66 @@ export type Database = {
         }
         Relationships: []
       }
+      billing_plans: {
+        Row: {
+          active: boolean
+          amount_paise: number
+          code: string
+          created_at: string
+          currency: string
+          description: string | null
+          entitlements: Json
+          features: Json
+          gst_rate: number
+          id: string
+          interval: string | null
+          interval_count: number | null
+          kind: string
+          name: string
+          razorpay_plan_id: string | null
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          amount_paise: number
+          code: string
+          created_at?: string
+          currency?: string
+          description?: string | null
+          entitlements?: Json
+          features?: Json
+          gst_rate?: number
+          id?: string
+          interval?: string | null
+          interval_count?: number | null
+          kind: string
+          name: string
+          razorpay_plan_id?: string | null
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          amount_paise?: number
+          code?: string
+          created_at?: string
+          currency?: string
+          description?: string | null
+          entitlements?: Json
+          features?: Json
+          gst_rate?: number
+          id?: string
+          interval?: string | null
+          interval_count?: number | null
+          kind?: string
+          name?: string
+          razorpay_plan_id?: string | null
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       daily_gk_sets: {
         Row: {
           brief: string | null
@@ -393,6 +453,65 @@ export type Database = {
         }
         Relationships: []
       }
+      payments: {
+        Row: {
+          amount_paise: number
+          created_at: string
+          currency: string
+          id: string
+          kind: string
+          method: string | null
+          notes: Json
+          plan_id: string | null
+          razorpay_order_id: string | null
+          razorpay_payment_id: string | null
+          razorpay_subscription_id: string | null
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          amount_paise: number
+          created_at?: string
+          currency?: string
+          id?: string
+          kind: string
+          method?: string | null
+          notes?: Json
+          plan_id?: string | null
+          razorpay_order_id?: string | null
+          razorpay_payment_id?: string | null
+          razorpay_subscription_id?: string | null
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          amount_paise?: number
+          created_at?: string
+          currency?: string
+          id?: string
+          kind?: string
+          method?: string | null
+          notes?: Json
+          plan_id?: string | null
+          razorpay_order_id?: string | null
+          razorpay_payment_id?: string | null
+          razorpay_subscription_id?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payments_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "billing_plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           avatar_url: string | null
@@ -489,6 +608,30 @@ export type Database = {
         }
         Relationships: []
       }
+      razorpay_events: {
+        Row: {
+          event_id: string
+          event_type: string
+          id: string
+          payload: Json
+          processed_at: string
+        }
+        Insert: {
+          event_id: string
+          event_type: string
+          id?: string
+          payload: Json
+          processed_at?: string
+        }
+        Update: {
+          event_id?: string
+          event_type?: string
+          id?: string
+          payload?: Json
+          processed_at?: string
+        }
+        Relationships: []
+      }
       responses: {
         Row: {
           attempt_id: string
@@ -568,6 +711,36 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      user_entitlements: {
+        Row: {
+          ai_credits: number
+          exam_passes: string[]
+          premium_until: string | null
+          streak_freezes: number
+          tier: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          ai_credits?: number
+          exam_passes?: string[]
+          premium_until?: string | null
+          streak_freezes?: number
+          tier?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          ai_credits?: number
+          exam_passes?: string[]
+          premium_until?: string | null
+          streak_freezes?: number
+          tier?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       user_roles: {
         Row: {
@@ -659,6 +832,53 @@ export type Database = {
         }
         Relationships: []
       }
+      user_subscriptions: {
+        Row: {
+          cancel_at_period_end: boolean
+          created_at: string
+          current_period_end: string | null
+          current_period_start: string | null
+          id: string
+          plan_id: string
+          razorpay_subscription_id: string | null
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          cancel_at_period_end?: boolean
+          created_at?: string
+          current_period_end?: string | null
+          current_period_start?: string | null
+          id?: string
+          plan_id: string
+          razorpay_subscription_id?: string | null
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          cancel_at_period_end?: boolean
+          created_at?: string
+          current_period_end?: string | null
+          current_period_start?: string | null
+          id?: string
+          plan_id?: string
+          razorpay_subscription_id?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_subscriptions_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "billing_plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       xp_events: {
         Row: {
           amount: number
@@ -691,6 +911,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      apply_plan_entitlements: {
+        Args: { _period_end?: string; _plan_id: string; _user_id: string }
+        Returns: undefined
+      }
       award_xp: {
         Args: {
           _amount: number
