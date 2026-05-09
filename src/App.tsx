@@ -17,6 +17,7 @@ import Profile from "@/pages/app/Profile";
 import ExamRunner from "@/pages/app/ExamRunner";
 import ExamResults from "@/pages/app/ExamResults";
 import AdminGenerate from "@/pages/admin/AdminGenerate";
+import Leaderboard from "@/pages/app/Leaderboard";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -52,6 +53,7 @@ const App = () => (
               <Route path="gk" element={<GK />} />
               <Route path="multiplayer" element={<Multiplayer />} />
               <Route path="profile" element={<Profile />} />
+              <Route path="leaderboard" element={<Leaderboard />} />
             </Route>
             <Route
               path="/app/exam/:attemptId"
