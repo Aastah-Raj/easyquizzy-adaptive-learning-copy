@@ -18,8 +18,10 @@ import ExamRunner from "@/pages/app/ExamRunner";
 import ExamResults from "@/pages/app/ExamResults";
 import AdminGenerate from "@/pages/admin/AdminGenerate";
 import AdminInsights from "@/pages/admin/AdminInsights";
+import AdminPlans from "@/pages/admin/AdminPlans";
 import Leaderboard from "@/pages/app/Leaderboard";
 import Battle from "@/pages/app/Battle";
+import Pricing from "@/pages/app/Pricing";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -56,6 +58,7 @@ const App = () => (
               <Route path="multiplayer" element={<Multiplayer />} />
               <Route path="profile" element={<Profile />} />
               <Route path="leaderboard" element={<Leaderboard />} />
+              <Route path="pricing" element={<Pricing />} />
             </Route>
             <Route
               path="/app/exam/:attemptId"
@@ -94,6 +97,14 @@ const App = () => (
               element={
                 <RequireAuth>
                   <AdminInsights />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/admin/plans"
+              element={
+                <RequireAuth>
+                  <AdminPlans />
                 </RequireAuth>
               }
             />
