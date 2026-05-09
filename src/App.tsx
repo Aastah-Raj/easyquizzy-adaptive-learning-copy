@@ -18,6 +18,7 @@ import ExamRunner from "@/pages/app/ExamRunner";
 import ExamResults from "@/pages/app/ExamResults";
 import AdminGenerate from "@/pages/admin/AdminGenerate";
 import Leaderboard from "@/pages/app/Leaderboard";
+import Battle from "@/pages/app/Battle";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -68,6 +69,14 @@ const App = () => (
               element={
                 <RequireAuth>
                   <ExamResults />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/app/battle/:roomId"
+              element={
+                <RequireAuth>
+                  <Battle />
                 </RequireAuth>
               }
             />

@@ -182,6 +182,69 @@ export type Database = {
         }
         Relationships: []
       }
+      match_rooms: {
+        Row: {
+          created_at: string
+          current_idx: number
+          difficulty: number
+          finished_at: string | null
+          host_answers: Json
+          host_id: string
+          host_score: number
+          id: string
+          num_questions: number
+          opponent_answers: Json
+          opponent_id: string | null
+          opponent_score: number
+          question_ids: string[]
+          started_at: string | null
+          status: string
+          topic: string
+          updated_at: string
+          winner_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          current_idx?: number
+          difficulty?: number
+          finished_at?: string | null
+          host_answers?: Json
+          host_id: string
+          host_score?: number
+          id?: string
+          num_questions?: number
+          opponent_answers?: Json
+          opponent_id?: string | null
+          opponent_score?: number
+          question_ids?: string[]
+          started_at?: string | null
+          status?: string
+          topic: string
+          updated_at?: string
+          winner_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          current_idx?: number
+          difficulty?: number
+          finished_at?: string | null
+          host_answers?: Json
+          host_id?: string
+          host_score?: number
+          id?: string
+          num_questions?: number
+          opponent_answers?: Json
+          opponent_id?: string | null
+          opponent_score?: number
+          question_ids?: string[]
+          started_at?: string | null
+          status?: string
+          topic?: string
+          updated_at?: string
+          winner_id?: string | null
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
