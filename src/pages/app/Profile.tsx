@@ -150,6 +150,17 @@ export default function Profile() {
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save changes
         </Button>
 
+        <Button variant={isPremium ? "outline" : "default"} onClick={() => navigate("/app/pricing")}>
+          <Crown className="mr-2 h-4 w-4" />
+          {isPremium ? `${ent.tier} member · Manage` : "Upgrade"}
+        </Button>
+
+        {roles.includes("admin") && (
+          <Button variant="outline" onClick={() => navigate("/admin/plans")}>
+            <Settings className="mr-2 h-4 w-4" /> Manage plans
+          </Button>
+        )}
+
         <Button variant="outline" onClick={handleSignOut}>
           <LogOut className="mr-2 h-4 w-4" /> Sign out
         </Button>
