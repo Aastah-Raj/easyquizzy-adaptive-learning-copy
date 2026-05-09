@@ -1,0 +1,112 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+import { LogOut, Loader2 } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+
+interface Profile {
+  display_name: string | null;
+  ui_mode: "standard" | "gamified";
+  target_exams: string[] | null;
+}
+
+export default function Profile() {
+  const { user, signOut, roles } = useAuth();
+  const navigate = useNavigate();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [name, setName] = useState("");
+  const [gamified, setGamified] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    supabase
+      .from("profiles")
+      .select("display_name, ui_mode, target_exams")
+      .eq("id", user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!data) return;
+        setProfile(data as Profile);
+        setName(data.display_name ?? "");
+        setGamified(data.ui_mode === "gamified");
+      });
+  }, [user]);
+
+  async function save() {
+    if (!user) return;
+    setBusy(true);
+    const ui_mode = gamified ? "gamified" : "standard";
+    const { error } = await supabase
+      .from("profiles")
+      .update({ display_name: name, ui_mode })
+      .eq("id", user.id);
+    setBusy(false);
+    if (error) return toast.error(error.message);
+    document.documentElement.dataset.uiMode = ui_mode;
+    toast.success("Saved");
+  }
+
+  async function handleSignOut() {
+    await signOut();
+    navigate("/", { replace: true });
+  }
+
+  return (
+    <div className="px-5 pt-8 safe-top">
+      <h1 className="text-2xl font-bold">Profile</h1>
+      <p className="mt-1 text-sm text-muted-foreground">{user?.email ?? "Guest"}</p>
+
+      {roles.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {roles.map((r) => (
+            <span key={r} className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">
+              {r}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-6 grid gap-4">
+        <div className="grid gap-1.5">
+          <Label htmlFor="name">Display name</Label>
+          <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+
+        <div className="flex items-center justify-between rounded-2xl border border-border bg-card p-4">
+          <div>
+            <div className="font-semibold">Gamified mode</div>
+            <div className="text-xs text-muted-foreground">Brighter colors, rounder corners.</div>
+          </div>
+          <Switch checked={gamified} onCheckedChange={setGamified} />
+        </div>
+
+        {profile?.target_exams && profile.target_exams.length > 0 && (
+          <div className="rounded-2xl border border-border bg-card p-4">
+            <div className="font-semibold">Target exams</div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {profile.target_exams.map((e) => (
+                <span key={e} className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium">
+                  {e}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <Button onClick={save} disabled={busy}>
+          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save changes
+        </Button>
+
+        <Button variant="outline" onClick={handleSignOut}>
+          <LogOut className="mr-2 h-4 w-4" /> Sign out
+        </Button>
+      </div>
+    </div>
+  );
+}
