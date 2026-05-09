@@ -62,6 +62,14 @@ export default function ExamResults() {
           {attempt.score}/{attempt.total}
         </h1>
         <p className="mt-1 text-sm opacity-90">{pct}% correct</p>
+        {data.gamification && data.gamification.xp_earned > 0 && (
+          <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-sm font-semibold backdrop-blur-sm">
+            ⚡ +{data.gamification.xp_earned} XP
+            {data.gamification.new_badges.length > 0 && (
+              <span className="ml-2">🏅 {data.gamification.new_badges.length} new badge{data.gamification.new_badges.length > 1 ? "s" : ""}!</span>
+            )}
+          </div>
+        )}
         <div className="mt-4 grid grid-cols-2 gap-3">
           <Stat label="Ability θ" value={Number(skill.theta).toFixed(2)} />
           <Stat label="Avg time" value={`${Math.round((attempt.avg_time_ms ?? 0) / 1000)}s`} />
