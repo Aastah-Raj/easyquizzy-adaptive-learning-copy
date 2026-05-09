@@ -73,6 +73,14 @@ const App = () => (
               }
             />
             <Route
+              path="/app/battle/:roomId"
+              element={
+                <RequireAuth>
+                  <Battle />
+                </RequireAuth>
+              }
+            />
+            <Route
               path="/admin/generate"
               element={
                 <RequireAuth>
