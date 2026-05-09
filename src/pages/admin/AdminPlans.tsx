@@ -50,7 +50,7 @@ export default function AdminPlans() {
   async function save() {
     if (!editing) return;
     setBusy(true);
-    const payload = {
+    const payload: Record<string, unknown> = {
       ...editing,
       features: editing.features ?? [],
       entitlements: editing.entitlements ?? {},
@@ -59,8 +59,8 @@ export default function AdminPlans() {
       interval_count: editing.kind === "subscription" ? (editing.interval_count ?? 1) : null,
     };
     const { error } = editing.id
-      ? await supabase.from("billing_plans").update(payload).eq("id", editing.id)
-      : await supabase.from("billing_plans").insert(payload);
+      ? await supabase.from("billing_plans").update(payload as never).eq("id", editing.id)
+      : await supabase.from("billing_plans").insert(payload as never);
     setBusy(false);
     if (error) return toast.error(error.message);
     toast.success("Saved");

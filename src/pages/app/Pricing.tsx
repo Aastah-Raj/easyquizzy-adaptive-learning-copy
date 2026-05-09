@@ -81,8 +81,8 @@ export default function Pricing() {
       if (plan.kind === "subscription") opts.subscription_id = data.subscription_id;
       else { opts.order_id = data.order_id; opts.amount = data.amount; opts.currency = data.currency; }
 
-      // @ts-expect-error runtime ctor
-      new window.Razorpay(opts).open();
+      const Rzp = window.Razorpay!;
+      new Rzp(opts).open();
     } catch (e) {
       const m = e instanceof Error ? e.message : "Failed";
       toast.error(m);
