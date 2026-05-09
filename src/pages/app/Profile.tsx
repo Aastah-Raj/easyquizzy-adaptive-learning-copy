@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { LogOut, Loader2 } from "lucide-react";
+import { LogOut, Loader2, Award, Flame, Zap, Trophy } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
+import { useStats } from "@/hooks/useStats";
 
 interface Profile {
   display_name: string | null;
