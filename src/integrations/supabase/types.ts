@@ -724,6 +724,60 @@ export type Database = {
         }
         Returns: boolean
       }
+      kpi_bank_coverage: {
+        Args: never
+        Returns: {
+          difficulty: number
+          n: number
+          topic: string
+        }[]
+      }
+      kpi_dau: {
+        Args: { _days?: number }
+        Returns: {
+          active_users: number
+          day: string
+        }[]
+      }
+      kpi_exam_topics: {
+        Args: { _days?: number }
+        Returns: {
+          attempts: number
+          avg_accuracy: number
+          avg_score: number
+          topic: string
+        }[]
+      }
+      kpi_gk_engagement: {
+        Args: { _days?: number }
+        Returns: {
+          attempts: number
+          avg_score: number
+          day: string
+        }[]
+      }
+      kpi_overview: {
+        Args: never
+        Returns: {
+          dau_today: number
+          total_attempts: number
+          total_questions: number
+          total_users: number
+          total_xp_awarded: number
+          weekly_active: number
+        }[]
+      }
+      kpi_top_users: {
+        Args: { _limit?: number }
+        Returns: {
+          current_streak: number
+          display_name: string
+          league: string
+          level: number
+          user_id: string
+          xp: number
+        }[]
+      }
     }
     Enums: {
       app_role: "user" | "premium" | "pro" | "admin" | "institution_admin"
