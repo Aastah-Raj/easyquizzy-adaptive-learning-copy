@@ -86,6 +86,33 @@ export type Database = {
         }
         Relationships: []
       }
+      daily_gk_sets: {
+        Row: {
+          brief: string | null
+          categories: string[]
+          created_at: string
+          id: string
+          question_ids: string[]
+          set_date: string
+        }
+        Insert: {
+          brief?: string | null
+          categories?: string[]
+          created_at?: string
+          id?: string
+          question_ids?: string[]
+          set_date: string
+        }
+        Update: {
+          brief?: string | null
+          categories?: string[]
+          created_at?: string
+          id?: string
+          question_ids?: string[]
+          set_date?: string
+        }
+        Relationships: []
+      }
       exam_attempts: {
         Row: {
           accuracy: number
@@ -181,6 +208,127 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      gk_articles: {
+        Row: {
+          category: string
+          content_hash: string | null
+          created_at: string
+          id: string
+          published_at: string | null
+          source: string
+          summary: string | null
+          title: string
+          url: string | null
+        }
+        Insert: {
+          category?: string
+          content_hash?: string | null
+          created_at?: string
+          id?: string
+          published_at?: string | null
+          source: string
+          summary?: string | null
+          title: string
+          url?: string | null
+        }
+        Update: {
+          category?: string
+          content_hash?: string | null
+          created_at?: string
+          id?: string
+          published_at?: string | null
+          source?: string
+          summary?: string | null
+          title?: string
+          url?: string | null
+        }
+        Relationships: []
+      }
+      gk_attempts: {
+        Row: {
+          answers: Json
+          completed_at: string
+          id: string
+          score: number
+          set_id: string
+          total: number
+          user_id: string
+        }
+        Insert: {
+          answers?: Json
+          completed_at?: string
+          id?: string
+          score?: number
+          set_id: string
+          total?: number
+          user_id: string
+        }
+        Update: {
+          answers?: Json
+          completed_at?: string
+          id?: string
+          score?: number
+          set_id?: string
+          total?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "gk_attempts_set_id_fkey"
+            columns: ["set_id"]
+            isOneToOne: false
+            referencedRelation: "daily_gk_sets"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      gk_questions: {
+        Row: {
+          approved: boolean
+          article_id: string | null
+          category: string
+          correct_index: number
+          created_at: string
+          difficulty: number
+          explanation: string | null
+          id: string
+          options: Json
+          question: string
+        }
+        Insert: {
+          approved?: boolean
+          article_id?: string | null
+          category?: string
+          correct_index: number
+          created_at?: string
+          difficulty?: number
+          explanation?: string | null
+          id?: string
+          options: Json
+          question: string
+        }
+        Update: {
+          approved?: boolean
+          article_id?: string | null
+          category?: string
+          correct_index?: number
+          created_at?: string
+          difficulty?: number
+          explanation?: string | null
+          id?: string
+          options?: Json
+          question?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "gk_questions_article_id_fkey"
+            columns: ["article_id"]
+            isOneToOne: false
+            referencedRelation: "gk_articles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       match_rooms: {
         Row: {
