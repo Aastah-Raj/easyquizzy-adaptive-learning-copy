@@ -28,6 +28,7 @@ interface ResultPayload {
   review: Review[];
   topicBreakdown: TopicRow[];
   skill: { theta: number; attempts: number; accuracy: number };
+  gamification?: { xp_earned: number; new_badges: string[]; stats?: { current_streak: number; level: number } };
 }
 
 export default function ExamResults() {
