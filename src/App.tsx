@@ -69,6 +69,14 @@ const App = () => (
                 </RequireAuth>
               }
             />
+            <Route
+              path="/admin/generate"
+              element={
+                <RequireAuth>
+                  <AdminGenerate />
+                </RequireAuth>
+              }
+            />
             <Route path="/index" element={<Navigate to="/" replace />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
