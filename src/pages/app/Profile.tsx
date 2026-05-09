@@ -23,6 +23,23 @@ export default function Profile() {
   const [name, setName] = useState("");
   const [gamified, setGamified] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { stats } = useStats();
+  const [badges, setBadges] = useState<{ name: string; description: string; icon: string; earned_at: string }[]>([]);
+
+  useEffect(() => {
+    if (!user) return;
+    supabase
+      .from("user_badges")
+      .select("earned_at, badges(name, description, icon)")
+      .eq("user_id", user.id)
+      .order("earned_at", { ascending: false })
+      .then(({ data }) => {
+        setBadges((data ?? []).map((r: any) => ({
+          name: r.badges.name, description: r.badges.description, icon: r.badges.icon, earned_at: r.earned_at,
+        })));
+      });
+  }, [user]);
+
 
   useEffect(() => {
     if (!user) return;
