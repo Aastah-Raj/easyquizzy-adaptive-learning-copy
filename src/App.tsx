@@ -14,6 +14,8 @@ import Practice from "@/pages/app/Practice";
 import GK from "@/pages/app/GK";
 import Multiplayer from "@/pages/app/Multiplayer";
 import Profile from "@/pages/app/Profile";
+import ExamRunner from "@/pages/app/ExamRunner";
+import ExamResults from "@/pages/app/ExamResults";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -50,6 +52,22 @@ const App = () => (
               <Route path="multiplayer" element={<Multiplayer />} />
               <Route path="profile" element={<Profile />} />
             </Route>
+            <Route
+              path="/app/exam/:attemptId"
+              element={
+                <RequireAuth>
+                  <ExamRunner />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/app/results/:attemptId"
+              element={
+                <RequireAuth>
+                  <ExamResults />
+                </RequireAuth>
+              }
+            />
             <Route path="/index" element={<Navigate to="/" replace />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
