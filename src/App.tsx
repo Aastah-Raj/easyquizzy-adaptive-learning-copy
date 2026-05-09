@@ -17,6 +17,7 @@ import Profile from "@/pages/app/Profile";
 import ExamRunner from "@/pages/app/ExamRunner";
 import ExamResults from "@/pages/app/ExamResults";
 import AdminGenerate from "@/pages/admin/AdminGenerate";
+import AdminInsights from "@/pages/admin/AdminInsights";
 import Leaderboard from "@/pages/app/Leaderboard";
 import Battle from "@/pages/app/Battle";
 import NotFound from "@/pages/NotFound";
@@ -85,6 +86,14 @@ const App = () => (
               element={
                 <RequireAuth>
                   <AdminGenerate />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/admin/insights"
+              element={
+                <RequireAuth>
+                  <AdminInsights />
                 </RequireAuth>
               }
             />
