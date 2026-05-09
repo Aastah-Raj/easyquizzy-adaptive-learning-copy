@@ -14,6 +14,48 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_generation_cache: {
+        Row: {
+          cache_key: string
+          count: number
+          created_at: string
+          difficulty: number
+          exam_type: string
+          hits: number
+          id: string
+          last_used_at: string
+          model: string
+          payload: Json
+          topic: string
+        }
+        Insert: {
+          cache_key: string
+          count: number
+          created_at?: string
+          difficulty: number
+          exam_type: string
+          hits?: number
+          id?: string
+          last_used_at?: string
+          model: string
+          payload: Json
+          topic: string
+        }
+        Update: {
+          cache_key?: string
+          count?: number
+          created_at?: string
+          difficulty?: number
+          exam_type?: string
+          hits?: number
+          id?: string
+          last_used_at?: string
+          model?: string
+          payload?: Json
+          topic?: string
+        }
+        Relationships: []
+      }
       exam_attempts: {
         Row: {
           accuracy: number
@@ -71,6 +113,42 @@ export type Database = {
           total?: number
           updated_at?: string
           user_id?: string
+        }
+        Relationships: []
+      }
+      generation_jobs: {
+        Row: {
+          cache_hit: boolean
+          created_at: string
+          error: string | null
+          id: string
+          inserted_count: number
+          params: Json
+          requested_by: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          cache_hit?: boolean
+          created_at?: string
+          error?: string | null
+          id?: string
+          inserted_count?: number
+          params: Json
+          requested_by: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          cache_hit?: boolean
+          created_at?: string
+          error?: string | null
+          id?: string
+          inserted_count?: number
+          params?: Json
+          requested_by?: string
+          status?: string
+          updated_at?: string
         }
         Relationships: []
       }
