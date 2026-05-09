@@ -16,6 +16,7 @@ import Multiplayer from "@/pages/app/Multiplayer";
 import Profile from "@/pages/app/Profile";
 import ExamRunner from "@/pages/app/ExamRunner";
 import ExamResults from "@/pages/app/ExamResults";
+import AdminGenerate from "@/pages/admin/AdminGenerate";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
