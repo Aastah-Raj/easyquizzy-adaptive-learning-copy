@@ -1,1 +1,4 @@
 project_id = "qdjelhkwyjmipinyvlod"
+
+[functions.rzp-webhook]
+verify_jwt = false
