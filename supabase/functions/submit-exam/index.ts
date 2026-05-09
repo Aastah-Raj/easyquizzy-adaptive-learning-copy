@@ -269,12 +269,53 @@ Deno.serve(async (req) => {
       mastery_theta: topicMastery[topic]?.theta ?? null,
     }));
 
+    // ===== Gamification =====
+    let xpEarned = 0;
+    for (const r of responseRows) {
+      if (r.is_correct) xpEarned += 10 + (r.difficulty - 1) * 3;
+    }
+    if (accuracy >= 0.9 && total >= 10) xpEarned += 50;
+    if (accuracy === 1) xpEarned += 25;
+
+    let stats: any = null;
+    if (xpEarned > 0) {
+      const { data: s } = await supabase.rpc("award_xp", {
+        _user_id: user.id, _amount: xpEarned, _reason: "exam_submission", _attempt_id: attempt.id,
+      });
+      stats = s;
+    } else {
+      const { data: s } = await supabase.from("user_stats").select("*").eq("user_id", user.id).maybeSingle();
+      stats = s;
+    }
+
+    const newBadges: string[] = [];
+    const { data: allBadges } = await supabase.from("badges").select("id, code, criteria");
+    const { data: ownedBadges } = await supabase.from("user_badges").select("badge_id").eq("user_id", user.id);
+    const ownedSet = new Set(ownedBadges?.map((b) => b.badge_id) ?? []);
+    const totalQuestions = (await supabase.from("responses").select("id", { count: "exact", head: true }).eq("user_id", user.id)).count ?? 0;
+
+    for (const b of allBadges ?? []) {
+      if (ownedSet.has(b.id)) continue;
+      const c = b.criteria as any;
+      let earn = false;
+      if (c.attempts && newAttempts >= c.attempts) earn = true;
+      if (c.streak && stats?.current_streak >= c.streak) earn = true;
+      if (c.accuracy && c.min_q && accuracy >= c.accuracy && total >= c.min_q) earn = true;
+      if (c.questions && totalQuestions >= c.questions) earn = true;
+      if (c.xp && stats?.xp >= c.xp) earn = true;
+      if (earn) {
+        await supabase.from("user_badges").insert({ user_id: user.id, badge_id: b.id });
+        newBadges.push(b.code);
+      }
+    }
+
     return new Response(
       JSON.stringify({
         attempt: updatedAttempt,
         review,
         topicBreakdown,
         skill: { theta: smoothedTheta, attempts: newAttempts, accuracy: Number(newAcc.toFixed(3)) },
+        gamification: { xp_earned: xpEarned, stats, new_badges: newBadges },
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
