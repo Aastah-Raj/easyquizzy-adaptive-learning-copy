@@ -53,6 +53,7 @@ const App = () => (
               <Route path="gk" element={<GK />} />
               <Route path="multiplayer" element={<Multiplayer />} />
               <Route path="profile" element={<Profile />} />
+              <Route path="leaderboard" element={<Leaderboard />} />
             </Route>
             <Route
               path="/app/exam/:attemptId"
