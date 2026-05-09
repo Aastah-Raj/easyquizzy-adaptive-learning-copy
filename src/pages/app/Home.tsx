@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
-import { Brain, Flame, Trophy, ArrowRight } from "lucide-react";
+import { useStats } from "@/hooks/useStats";
+import { Brain, Flame, Trophy, ArrowRight, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 
 export default function Home() {
   const { user } = useAuth();
