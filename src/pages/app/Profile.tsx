@@ -155,3 +155,13 @@ export default function Profile() {
     </div>
   );
 }
+
+function Stat({ icon: Icon, label, value }: { icon: any; label: string; value: number | string }) {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-3 text-center">
+      <Icon className="mx-auto h-5 w-5 text-primary" />
+      <div className="mt-1 text-lg font-bold">{value}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
+    </div>
+  );
+}
