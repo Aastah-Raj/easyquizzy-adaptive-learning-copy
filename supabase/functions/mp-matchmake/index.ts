@@ -56,15 +56,34 @@ Deno.serve(async (req) => {
     }
 
     // Else create new waiting room with pre-loaded questions
-    const { data: qs } = await admin
+    // Map UI topic codes to bank topic names (case-insensitive)
+    const topicMap: Record<string, string> = {
+      math: "Math", english: "English", gk: "GK",
+      science: "Science", reasoning: "Reasoning", cs: "Computer Science",
+    };
+    const bankTopic = topicMap[topic] ?? topic;
+
+    let { data: qs } = await admin
       .from("question_bank")
       .select("id")
-      .eq("topic", topic)
+      .ilike("topic", bankTopic)
       .eq("approved", true)
       .gte("difficulty", Math.max(1, difficulty - 1))
       .lte("difficulty", Math.min(5, difficulty + 1))
       .limit(50);
-    const ids = (qs ?? []).map((q) => q.id);
+    let ids = (qs ?? []).map((q) => q.id);
+
+    // Fallback: widen to any difficulty for this topic
+    if (ids.length < numQuestions) {
+      const { data: qs2 } = await admin
+        .from("question_bank")
+        .select("id")
+        .ilike("topic", bankTopic)
+        .eq("approved", true)
+        .limit(100);
+      ids = (qs2 ?? []).map((q) => q.id);
+    }
+
     // shuffle and pick
     for (let i = ids.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -72,8 +91,9 @@ Deno.serve(async (req) => {
     }
     const picked = ids.slice(0, numQuestions);
     if (picked.length < numQuestions) {
-      return json({ error: `Not enough questions for topic '${topic}' at difficulty ${difficulty}` }, 400);
+      return json({ error: `Not enough questions for topic '${topic}' (have ${picked.length}, need ${numQuestions})` }, 400);
     }
+
 
     const { data: created, error: cErr } = await admin
       .from("match_rooms")
