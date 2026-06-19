@@ -988,6 +988,16 @@ export type Database = {
           users: number
         }[]
       }
+      kpi_cohort_metrics: {
+        Args: never
+        Returns: {
+          completion_rate: number
+          label: Database["public"]["Enums"]["cohort_label"]
+          median_score: number
+          retention_7d: number
+          users: number
+        }[]
+      }
       kpi_dau: {
         Args: { _days?: number }
         Returns: {
