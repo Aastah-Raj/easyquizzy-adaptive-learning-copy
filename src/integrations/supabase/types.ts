@@ -773,6 +773,135 @@ export type Database = {
           },
         ]
       }
+      sim_attempts: {
+        Row: {
+          accuracy: number
+          correct_count: number
+          exam_type: string
+          id: string
+          num_questions: number
+          score: number
+          sim_user_id: string
+          submitted_at: string
+          theta: number
+          topic: string
+        }
+        Insert: {
+          accuracy: number
+          correct_count: number
+          exam_type: string
+          id?: string
+          num_questions: number
+          score: number
+          sim_user_id: string
+          submitted_at?: string
+          theta?: number
+          topic: string
+        }
+        Update: {
+          accuracy?: number
+          correct_count?: number
+          exam_type?: string
+          id?: string
+          num_questions?: number
+          score?: number
+          sim_user_id?: string
+          submitted_at?: string
+          theta?: number
+          topic?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sim_attempts_sim_user_id_fkey"
+            columns: ["sim_user_id"]
+            isOneToOne: false
+            referencedRelation: "sim_users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sim_responses: {
+        Row: {
+          attempt_id: string
+          created_at: string
+          difficulty: number
+          id: string
+          is_correct: boolean
+          question_id: string | null
+          sim_user_id: string
+          time_ms: number
+        }
+        Insert: {
+          attempt_id: string
+          created_at?: string
+          difficulty: number
+          id?: string
+          is_correct: boolean
+          question_id?: string | null
+          sim_user_id: string
+          time_ms?: number
+        }
+        Update: {
+          attempt_id?: string
+          created_at?: string
+          difficulty?: number
+          id?: string
+          is_correct?: boolean
+          question_id?: string | null
+          sim_user_id?: string
+          time_ms?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sim_responses_attempt_id_fkey"
+            columns: ["attempt_id"]
+            isOneToOne: false
+            referencedRelation: "sim_attempts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sim_responses_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "question_bank"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sim_responses_sim_user_id_fkey"
+            columns: ["sim_user_id"]
+            isOneToOne: false
+            referencedRelation: "sim_users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sim_users: {
+        Row: {
+          created_at: string
+          display_name: string
+          id: string
+          skill_theta: number
+          target_exam: string
+          tier: string
+        }
+        Insert: {
+          created_at?: string
+          display_name: string
+          id?: string
+          skill_theta?: number
+          target_exam: string
+          tier?: string
+        }
+        Update: {
+          created_at?: string
+          display_name?: string
+          id?: string
+          skill_theta?: number
+          target_exam?: string
+          tier?: string
+        }
+        Relationships: []
+      }
       user_badges: {
         Row: {
           badge_id: string
@@ -1022,7 +1151,37 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      sim_kpi_cohorts: {
+        Row: {
+          avg_accuracy: number | null
+          cohort: string | null
+          tier: string | null
+          users: number | null
+        }
+        Relationships: []
+      }
+      sim_kpi_exam_topics: {
+        Row: {
+          attempts: number | null
+          avg_accuracy: number | null
+          avg_score: number | null
+          exam_type: string | null
+          topic: string | null
+        }
+        Relationships: []
+      }
+      sim_kpi_overview: {
+        Row: {
+          avg_accuracy: number | null
+          free_users: number | null
+          premium_users: number | null
+          pro_users: number | null
+          total_attempts: number | null
+          total_responses: number | null
+          total_users: number | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
       apply_plan_entitlements: {
