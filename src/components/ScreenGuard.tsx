@@ -114,6 +114,7 @@ export default function ScreenGuard({
       document.removeEventListener("keyup", onKeyUp, true);
       document.body.style.userSelect = prev;
       document.body.classList.remove("exam-no-capture");
+      ScreenGuardNative.disable();
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     };
   }, [active, onViolation]);
