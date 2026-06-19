@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { Loader2, Clock, ChevronLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
+import ScreenGuard from "@/components/ScreenGuard";
 
 interface Question {
   id: string;
@@ -130,8 +131,14 @@ export default function ExamRunner() {
     sessionStorage.setItem(ANSWERS_KEY(attemptId), JSON.stringify(next));
   }
 
+  const guardActive = !!data && !submitting && remaining > 0;
+  const handleViolation = useCallback((count: number, why: string) => {
+    if (count <= 3) toast.warning(`Screen-capture guard: ${why} (${count}/3)`);
+  }, []);
+
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-background safe-top">
+      <ScreenGuard active={guardActive} onViolation={handleViolation} />
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 px-4 py-3 backdrop-blur">
         <div className="flex items-center justify-between">
           <button onClick={() => navigate(-1)} className="text-muted-foreground">
