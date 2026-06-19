@@ -6,6 +6,7 @@ import { useStats } from "@/hooks/useStats";
 import { Brain, Flame, Trophy, ArrowRight, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { HomeAdSlot } from "@/components/ads/AdSlot";
 
 export default function Home() {
   const { user } = useAuth();
@@ -76,6 +77,8 @@ export default function Home() {
         <Card icon={Trophy} title="This week" value={String(stats?.weekly_xp ?? 0)} />
         <Card icon={Brain} title="League" value={(stats?.league ?? "—").slice(0,3).toUpperCase()} />
       </section>
+
+      <HomeAdSlot />
 
       <section className="mt-6">
         <button

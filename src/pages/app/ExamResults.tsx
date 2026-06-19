@@ -99,6 +99,8 @@ export default function ExamResults() {
         </div>
       </section>
 
+      <ResultsAffiliateSlot />
+
       <section className="px-5 pt-6">
         <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Review answers</h2>
         <div className="grid gap-3">
