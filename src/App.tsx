@@ -127,6 +127,14 @@ const App = () => (
                 </RequireAuth>
               }
             />
+            <Route
+              path="/admin/recommendations"
+              element={
+                <RequireAuth>
+                  <AdminRecommendations />
+                </RequireAuth>
+              }
+            />
             <Route path="/index" element={<Navigate to="/" replace />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
