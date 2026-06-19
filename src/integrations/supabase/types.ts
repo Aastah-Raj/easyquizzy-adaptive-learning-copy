@@ -1003,6 +1003,22 @@ export type Database = {
           users: number
         }[]
       }
+      kpi_cohort_trends: {
+        Args: {
+          _difficulty?: string
+          _exam_type?: string
+          _from?: string
+          _tier?: string
+          _to?: string
+        }
+        Returns: {
+          completion_rate: number
+          day: string
+          label: Database["public"]["Enums"]["cohort_label"]
+          median_score: number
+          retention_7d: number
+        }[]
+      }
       kpi_dau: {
         Args: { _days?: number }
         Returns: {
