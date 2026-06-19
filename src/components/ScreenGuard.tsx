@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ScreenGuardNative } from "@/plugins/screenGuard";
 
 /**
  * Best-effort anti-screen-capture guard for exam sessions.
@@ -27,6 +28,10 @@ export default function ScreenGuard({
   useEffect(() => {
     if (!active) return;
     let violations = 0;
+
+    // Native: FLAG_SECURE on Android, screenshot blur on iOS
+    ScreenGuardNative.enable();
+
 
     const trigger = (why: string) => {
       violations += 1;
@@ -109,6 +114,7 @@ export default function ScreenGuard({
       document.removeEventListener("keyup", onKeyUp, true);
       document.body.style.userSelect = prev;
       document.body.classList.remove("exam-no-capture");
+      ScreenGuardNative.disable();
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     };
   }, [active, onViolation]);
