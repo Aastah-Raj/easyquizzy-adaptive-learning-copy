@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Check, X, Loader2, Trophy, Brain } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ResultsAffiliateSlot } from "@/components/ads/AdSlot";
 
 interface Review {
   question_id: string;
