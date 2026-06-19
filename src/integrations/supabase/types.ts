@@ -38,6 +38,72 @@ export type Database = {
         }
         Relationships: []
       }
+      affiliate_products: {
+        Row: {
+          active: boolean
+          created_at: string
+          created_by: string | null
+          currency: string | null
+          description: string | null
+          id: string
+          image_url: string | null
+          kind: string
+          max_accuracy: number
+          min_accuracy: number
+          price_cents: number | null
+          priority: number
+          target_cohorts: string[]
+          target_tiers: string[]
+          target_topics: string[]
+          target_url: string
+          title: string
+          updated_at: string
+          vendor: string | null
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          currency?: string | null
+          description?: string | null
+          id?: string
+          image_url?: string | null
+          kind: string
+          max_accuracy?: number
+          min_accuracy?: number
+          price_cents?: number | null
+          priority?: number
+          target_cohorts?: string[]
+          target_tiers?: string[]
+          target_topics?: string[]
+          target_url: string
+          title: string
+          updated_at?: string
+          vendor?: string | null
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          currency?: string | null
+          description?: string | null
+          id?: string
+          image_url?: string | null
+          kind?: string
+          max_accuracy?: number
+          min_accuracy?: number
+          price_cents?: number | null
+          priority?: number
+          target_cohorts?: string[]
+          target_tiers?: string[]
+          target_topics?: string[]
+          target_url?: string
+          title?: string
+          updated_at?: string
+          vendor?: string | null
+        }
+        Relationships: []
+      }
       ai_generation_cache: {
         Row: {
           cache_key: string
@@ -1104,6 +1170,21 @@ export type Database = {
         }[]
       }
       label_user_cohorts: { Args: never; Returns: number }
+      recommend_for_user: {
+        Args: { _kind?: string; _limit?: number; _user_id: string }
+        Returns: {
+          currency: string
+          description: string
+          id: string
+          image_url: string
+          kind: string
+          price_cents: number
+          score: number
+          target_url: string
+          title: string
+          vendor: string
+        }[]
+      }
     }
     Enums: {
       app_role: "user" | "premium" | "pro" | "admin" | "institution_admin"
