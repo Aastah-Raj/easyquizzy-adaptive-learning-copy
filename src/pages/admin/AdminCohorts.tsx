@@ -274,3 +274,44 @@ function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; va
     </div>
   );
 }
+
+function TrendCard({ title, data, labels, suffix = "" }: {
+  title: string;
+  data: any[];
+  labels: string[];
+  suffix?: string;
+}) {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <p className="mb-2 text-xs font-semibold text-muted-foreground">{title}</p>
+      <div className="h-56">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data}>
+            <CartesianGrid stroke="hsl(var(--border))" strokeDasharray="3 3" />
+            <XAxis dataKey="day" stroke="hsl(var(--muted-foreground))" fontSize={11} />
+            <YAxis stroke="hsl(var(--muted-foreground))" fontSize={11} tickFormatter={(v) => `${v}${suffix}`} />
+            <Tooltip
+              contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 }}
+              formatter={(v: any) => `${v}${suffix}`}
+            />
+            <Legend wrapperStyle={{ fontSize: 11 }} />
+            {labels.map((lab) => {
+              const meta = LABELS[lab];
+              return (
+                <Line
+                  key={lab}
+                  type="monotone"
+                  dataKey={lab}
+                  name={meta?.name ?? lab}
+                  stroke={meta?.color ?? "hsl(var(--primary))"}
+                  strokeWidth={2}
+                  dot={false}
+                />
+              );
+            })}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
