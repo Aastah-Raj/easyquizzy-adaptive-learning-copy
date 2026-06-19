@@ -16,6 +16,9 @@ import {
   CalendarIcon, Search, X,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
+} from "recharts";
 
 type Metric = {
   label: string;
@@ -25,29 +28,39 @@ type Metric = {
   retention_7d: number;
 };
 
-const LABELS: Record<string, { name: string; tone: string }> = {
-  high_performer: { name: "High Performer", tone: "bg-emerald-500/15 text-emerald-500" },
-  consistent_learner: { name: "Consistent Learner", tone: "bg-blue-500/15 text-blue-500" },
-  improving: { name: "Improving", tone: "bg-sky-500/15 text-sky-500" },
-  premium_candidate: { name: "Premium Candidate", tone: "bg-violet-500/15 text-violet-500" },
-  struggling: { name: "Struggling", tone: "bg-amber-500/15 text-amber-500" },
-  at_risk: { name: "At Risk", tone: "bg-orange-500/15 text-orange-500" },
-  dormant: { name: "Dormant", tone: "bg-rose-500/15 text-rose-500" },
-  new_user: { name: "New User", tone: "bg-muted text-muted-foreground" },
+type TrendRow = {
+  day: string;
+  label: string;
+  completion_rate: number;
+  median_score: number;
+  retention_7d: number;
+};
+
+const LABELS: Record<string, { name: string; tone: string; color: string }> = {
+  high_performer:     { name: "High Performer",     tone: "bg-emerald-500/15 text-emerald-500", color: "hsl(152 76% 44%)" },
+  consistent_learner: { name: "Consistent Learner", tone: "bg-blue-500/15 text-blue-500",       color: "hsl(217 91% 60%)" },
+  improving:          { name: "Improving",          tone: "bg-sky-500/15 text-sky-500",         color: "hsl(199 89% 55%)" },
+  premium_candidate:  { name: "Premium Candidate",  tone: "bg-violet-500/15 text-violet-500",   color: "hsl(258 90% 66%)" },
+  struggling:         { name: "Struggling",         tone: "bg-amber-500/15 text-amber-500",     color: "hsl(38 92% 50%)" },
+  at_risk:            { name: "At Risk",            tone: "bg-orange-500/15 text-orange-500",   color: "hsl(24 95% 53%)" },
+  dormant:            { name: "Dormant",            tone: "bg-rose-500/15 text-rose-500",       color: "hsl(347 87% 60%)" },
+  new_user:           { name: "New User",           tone: "bg-muted text-muted-foreground",     color: "hsl(220 9% 60%)" },
 };
 
 export default function AdminCohorts() {
   const { isAdmin, loading } = useAuth();
   const [metrics, setMetrics] = useState<Metric[]>([]);
+  const [trends, setTrends] = useState<TrendRow[]>([]);
   const [examTypes, setExamTypes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState(true);
 
   // Filters
-  const [from, setFrom] = useState<Date | undefined>(subDays(new Date(), 30));
+  const [from, setFrom] = useState<Date | undefined>(subDays(new Date(), 14));
   const [to, setTo] = useState<Date | undefined>(new Date());
   const [platform, setPlatform] = useState<string>("all");
   const [difficulty, setDifficulty] = useState<string>("all");
+  const [tier, setTier] = useState<string>("all");
   const [search, setSearch] = useState("");
 
   const load = async (recompute = false) => {
@@ -57,6 +70,7 @@ export default function AdminCohorts() {
       _to: to?.toISOString(),
       _exam_type: platform === "all" ? null : platform,
       _difficulty: difficulty === "all" ? null : difficulty,
+      _tier: tier === "all" ? null : tier,
     };
     const { data, error } = await supabase.functions.invoke(
       `cohort-label${recompute ? "" : "?metrics=1"}`,
@@ -65,10 +79,11 @@ export default function AdminCohorts() {
     setFetching(false);
     if (error) { toast.error(error.message); return; }
     setMetrics((data?.metrics ?? []) as Metric[]);
+    setTrends((data?.trends ?? []) as TrendRow[]);
     setExamTypes(((data?.exam_types ?? []) as { exam_type: string }[]).map(e => e.exam_type));
   };
 
-  useEffect(() => { if (isAdmin) load(false); }, [isAdmin, from, to, platform, difficulty]);
+  useEffect(() => { if (isAdmin) load(false); }, [isAdmin, from, to, platform, difficulty, tier]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -78,6 +93,19 @@ export default function AdminCohorts() {
       (LABELS[m.label]?.name.toLowerCase().includes(q) ?? false),
     );
   }, [metrics, search]);
+
+  // Pivot trends → [{ day, [label]: value }] per metric
+  const visibleLabels = useMemo(() => new Set(filtered.map(f => f.label)), [filtered]);
+  const buildSeries = (key: "completion_rate" | "median_score" | "retention_7d") => {
+    const byDay: Record<string, Record<string, number | string>> = {};
+    trends.forEach(t => {
+      if (!visibleLabels.has(t.label)) return;
+      const day = t.day.slice(5); // MM-DD
+      byDay[day] ??= { day };
+      byDay[day][t.label] = Number(t[key]);
+    });
+    return Object.values(byDay).sort((a: any, b: any) => (a.day > b.day ? 1 : -1));
+  };
 
   if (loading) return <div className="flex min-h-dvh items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>;
   if (!isAdmin) return <Navigate to="/app" replace />;
