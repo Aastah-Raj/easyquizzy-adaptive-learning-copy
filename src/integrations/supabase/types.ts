@@ -14,6 +14,30 @@ export type Database = {
   }
   public: {
     Tables: {
+      ads_settings: {
+        Row: {
+          ads_enabled: boolean
+          affiliates_enabled: boolean
+          tier: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          ads_enabled?: boolean
+          affiliates_enabled?: boolean
+          tier: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          ads_enabled?: boolean
+          affiliates_enabled?: boolean
+          tier?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       ai_generation_cache: {
         Row: {
           cache_key: string
@@ -964,6 +988,14 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      get_ads_settings_for_user: {
+        Args: { _user_id: string }
+        Returns: {
+          ads_enabled: boolean
+          affiliates_enabled: boolean
+          tier: string
+        }[]
       }
       has_role: {
         Args: {

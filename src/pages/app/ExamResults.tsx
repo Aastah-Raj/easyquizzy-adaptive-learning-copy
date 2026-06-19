@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Check, X, Loader2, Trophy, Brain } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ResultsAffiliateSlot } from "@/components/ads/AdSlot";
 
 interface Review {
   question_id: string;
@@ -98,6 +99,8 @@ export default function ExamResults() {
           ))}
         </div>
       </section>
+
+      <ResultsAffiliateSlot />
 
       <section className="px-5 pt-6">
         <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Review answers</h2>
