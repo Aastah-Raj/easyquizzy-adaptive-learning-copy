@@ -199,6 +199,15 @@ export default function AdminCohorts() {
         )}
       </div>
 
+      {/* Trend charts */}
+      {!fetching && filtered.length > 0 && trends.length > 0 && (
+        <div className="mt-4 space-y-3">
+          <TrendCard title="Completion rate (%)" data={buildSeries("completion_rate")} labels={[...visibleLabels]} suffix="%" />
+          <TrendCard title="Median score" data={buildSeries("median_score")} labels={[...visibleLabels]} />
+          <TrendCard title="7-day retention (%)" data={buildSeries("retention_7d")} labels={[...visibleLabels]} suffix="%" />
+        </div>
+      )}
+
       <div className="mt-4 space-y-3">
         {fetching ? (
           <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
