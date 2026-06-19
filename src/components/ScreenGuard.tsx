@@ -29,6 +29,10 @@ export default function ScreenGuard({
     if (!active) return;
     let violations = 0;
 
+    // Native: FLAG_SECURE on Android, screenshot blur on iOS
+    ScreenGuardNative.enable();
+
+
     const trigger = (why: string) => {
       violations += 1;
       setReason(why);
