@@ -45,10 +45,13 @@ Deno.serve(async (req) => {
     _to: (body._to as string) ?? null,
     _exam_type: (body._exam_type as string) || null,
     _difficulty: (body._difficulty as string) || null,
+    _tier: (body._tier as string) || null,
   };
-  // Strip nulls so Postgres defaults kick in for _from/_to
   const rpcArgs: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(filters)) if (v !== null) rpcArgs[k] = v;
+  // kpi_cohort_metrics doesn't accept _tier
+  const metricsArgs = { ...rpcArgs };
+  delete (metricsArgs as Record<string, unknown>)._tier;
 
   if (!metricsOnly) {
     const { error: e1 } = await admin.rpc("label_user_cohorts");
@@ -60,13 +63,14 @@ Deno.serve(async (req) => {
     }
   }
 
-  const [{ data: dist }, { data: metrics }, { data: examTypes }] = await Promise.all([
+  const [{ data: dist }, { data: metrics }, { data: examTypes }, { data: trends }] = await Promise.all([
     admin.rpc("kpi_cohort_distribution"),
-    admin.rpc("kpi_cohort_metrics", rpcArgs),
+    admin.rpc("kpi_cohort_metrics", metricsArgs),
     admin.rpc("kpi_exam_types"),
+    admin.rpc("kpi_cohort_trends", rpcArgs),
   ]);
 
-  return new Response(JSON.stringify({ distribution: dist, metrics, exam_types: examTypes }), {
+  return new Response(JSON.stringify({ distribution: dist, metrics, exam_types: examTypes, trends }), {
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 });
