@@ -712,6 +712,30 @@ export type Database = {
           },
         ]
       }
+      user_cohorts: {
+        Row: {
+          label: Database["public"]["Enums"]["cohort_label"]
+          labeled_at: string
+          score: number
+          signals: Json
+          user_id: string
+        }
+        Insert: {
+          label: Database["public"]["Enums"]["cohort_label"]
+          labeled_at?: string
+          score?: number
+          signals?: Json
+          user_id: string
+        }
+        Update: {
+          label?: Database["public"]["Enums"]["cohort_label"]
+          labeled_at?: string
+          score?: number
+          signals?: Json
+          user_id?: string
+        }
+        Relationships: []
+      }
       user_entitlements: {
         Row: {
           ai_credits: number
@@ -956,6 +980,14 @@ export type Database = {
           topic: string
         }[]
       }
+      kpi_cohort_distribution: {
+        Args: never
+        Returns: {
+          avg_score: number
+          label: Database["public"]["Enums"]["cohort_label"]
+          users: number
+        }[]
+      }
       kpi_dau: {
         Args: { _days?: number }
         Returns: {
@@ -1002,9 +1034,19 @@ export type Database = {
           xp: number
         }[]
       }
+      label_user_cohorts: { Args: never; Returns: number }
     }
     Enums: {
       app_role: "user" | "premium" | "pro" | "admin" | "institution_admin"
+      cohort_label:
+        | "high_performer"
+        | "consistent_learner"
+        | "improving"
+        | "struggling"
+        | "at_risk"
+        | "premium_candidate"
+        | "new_user"
+        | "dormant"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -1133,6 +1175,16 @@ export const Constants = {
   public: {
     Enums: {
       app_role: ["user", "premium", "pro", "admin", "institution_admin"],
+      cohort_label: [
+        "high_performer",
+        "consistent_learner",
+        "improving",
+        "struggling",
+        "at_risk",
+        "premium_candidate",
+        "new_user",
+        "dormant",
+      ],
     },
   },
 } as const
