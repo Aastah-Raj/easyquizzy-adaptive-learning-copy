@@ -1,172 +1,104 @@
-# EasyQuizzy — Phased Build Plan
+## Goal
 
-A mobile-first, AI-powered adaptive quiz PWA built on **React + Vite + Lovable Cloud (Postgres/Auth/Storage/Edge Functions) + Lovable AI Gateway (Gemini/GPT)**.
+Create realistic sample data for **10 Indian exams**, **30 topics**, and a **1000-user** workload, then validate the end-to-end workflow (question selection → attempt → scoring → analytics → recommendations).
 
-Native iOS/Android, Firebase/GCP/Cloud Run, and RevenueCat are out of scope for Lovable — we'll use equivalent web-native services. The data model and edge functions will be designed cleanly so a future React Native client can reuse the same backend.
+## Constraint that shapes the plan
 
----
+`profiles`, `exam_attempts`, `responses`, `user_stats`, `user_skill_profile` all FK to `auth.users` with cascade. The Lovable Cloud rules forbid touching the `auth` schema, so I **cannot insert 1000 fake auth users**. Real users only land in those tables when they actually sign up.
 
-## Guiding principles (apply to every phase)
+So the plan splits into two layers:
 
-- **Do once, use forever**: AI generations are written to a shared `ai_cache` / `generated_questions` table, keyed by a content hash, and reused globally.
-- **No LLM during live quiz**: Adaptive selection is deterministic (rule-based + IRT-style) over a pre-generated pool.
-- **Batch I/O**: One fetch per exam start; one batch write on submit.
-- **Mobile-first UI**: Designed at 375–430px first, scales up. Installable via simple manifest (no service worker by default — avoids Lovable preview issues).
-- **Semantic design tokens** in `index.css` + `tailwind.config.ts`; gamified vs. standard UI driven by a theme switch.
+1. **Real schema seed** — only what doesn't need a user: the question bank, affiliate products, ads settings, billing plans.
+2. **Simulation layer** — a new `sim_users` / `sim_attempts` / `sim_responses` set of tables (no `auth.users` FK) that mirrors the real workflow numerically so we can validate selection, scoring, cohorting, and recommendations against 1,000 synthetic learners.
 
----
+## What gets created
 
-## Phase 1 — Foundation & Auth (build now)
+### 1. Exams & topics catalogue (10 × 30)
 
-**Goal:** Working installable web app, branded shell, auth, profile, role system.
+10 Indian exams:
 
-- Enable Lovable Cloud.
-- Design system: dark/light tokens, primary/accent palette, gamified vs. standard theme variants, mobile-first layout shell (bottom tab nav: Home, Practice, GK, Multiplayer, Profile).
-- Auth: email/password + Google sign-in, guest mode (anonymous Supabase session).
-- Tables: `profiles`, `user_roles` (separate table + `has_role` SECURITY DEFINER fn), `app_role` enum (`user`, `premium`, `pro`, `admin`, `institution_admin`).
-- Pages: Landing, Sign in/up, Onboarding (exam interest, target exams, skill self-assessment), Profile, Settings (theme, notifications).
-- Installable web manifest + icons (no service worker).
-
-## Phase 2 — Question Bank & Adaptive Exam Engine
-
-**Goal:** Take a real adaptive exam end-to-end with deterministic logic.
-
-- Tables: `question_bank` (topic, subtopic, exam_type, difficulty 1–5, skill, bloom_level, irt_a/b/c params, source), `exams`, `exam_attempts`, `responses`, `user_skill_profile`.
-- Seed script: import a curated starter bank per exam category.
-- Edge function `start-exam`: returns 30–50 questions in one payload using rule-based adaptive selection from cached pool.
-- Client: timed exam runner (30 min), per-question timer, offline-resume via IndexedDB, batch submit.
-- Edge function `submit-exam`: deterministic MCQ scoring, percentile calc, topic mastery delta, single batched write.
-- Results screen: score, topic strengths/weaknesses, recommended next topics.
-
-## Phase 3 — AI Question Generation Pipeline (offline, cached)
-
-**Goal:** Grow the question bank automatically and cheaply.
-
-- Edge function `generate-questions` (admin-triggered + scheduled via pg_cron): batches Gemini calls to produce MCQs + distractors + explanations + metadata, writes to `generated_questions` with content hash for dedup.
-- `ai_cache` table for prompt → response reuse.
-- Admin moderation UI: approve / reject / edit before promotion to `question_bank`.
-- AI explanations gated behind premium entitlement at read time, but generated once and cached.
-
-## Phase 4 — Daily GK / Current Affairs Pipeline
-
-**Goal:** Fresh daily quizzes with near-zero per-user cost.
-
-- Tables: `gk_articles`, `gk_questions`, `daily_gk_sets`.
-- Scheduled edge function (pg_cron, 2–4×/day): fetch RSS feeds → dedupe → cluster → batch-summarize with Gemini → generate MCQs → tag (National, Intl, Economy, S&T, Sports, Awards, Env, Govt Schemes).
-- Daily GK quiz screen + "today's brief" card on home.
-
-## Phase 5 — Gamification, Streaks & Sharing
-
-- Tables: `streaks`, `badges`, `user_badges`, `achievements`, `leaderboards` (materialized view, refreshed hourly).
-- Daily streak engine, badge unlocks, XP, levels.
-- Shareable rank cards (canvas-rendered PNG) with WhatsApp / native share-sheet integration via Web Share API.
-- Referral codes + attribution table.
-
-## Phase 6 — Real-Time Multiplayer
-
-- Use **Supabase Realtime** (Postgres changes + presence channels) instead of Firebase RTDB.
-- Tables: `matches`, `match_players`, `match_events`.
-- Edge function `matchmake`: queue + 3-second timeout → bot fallback (deterministic bot using skill profile).
-- Live match UI: presence dots, synced timer, live scoreboard, post-match results.
-- Tournament mode (bracket table) in a sub-phase.
-
-## Phase 7 — Conversational AI Analytics Dashboard
-
-- Separate `/admin` route group, gated by `admin` role.
-- ChatGPT-style UI with suggested queries (Retention, Churn risk, Revenue forecast, Cohort breakdown).
-- Edge function `ai-insights`: Gemini with **tool calling** to safe, parameterized SQL views (no raw SQL from model). Returns structured insight + chart spec; client renders with Recharts.
-- KPI tiles: DAU/MAU, retention curves, conversion funnel, exam completion rate.
-
-## Phase 8 — Monetization
-
-- **Stripe** via Lovable's built-in payments (replaces RevenueCat, which is mobile-only). Tiers: Free, Premium (monthly/annual), Pro/Elite, Institutional.
-- Exam-specific passes (UPSC, SSC, Banking, CAT, GRE/GMAT, JEE, NEET, Coding, Company aptitude) as one-time purchases.
-- Microtransactions: AI explanation credits, mock test packs, streak protection, tournament passes.
-- `entitlements` table synced from Stripe webhook → drives gating across app.
-- Promo codes, free trials, grace period via Stripe native features.
-
-## Phase 9 — Intelligence Layer (RL / Bandits)
-
-- `experiments`, `experiment_assignments`, `experiment_outcomes` tables.
-- Server-side epsilon-greedy + multi-armed bandit module (TypeScript, runs in edge function on cron) optimizing: difficulty curve, quiz length, notification timing, paywall offer variant.
-- Cohort labeler (nightly job): High Performer, Consistent Learner, Improving, Struggling, At-Risk, Premium Candidate.
-
-## Phase 10 — B2B / B2G / White-label
-
-- `organizations`, `org_members`, `org_seats`, `private_question_banks` tables.
-- Org admin dashboard: bulk CSV onboarding, seat management, branded subdomain config, private content, progress reporting, CSV/PDF exports.
-- SSO via Supabase SAML (enterprise add-on).
-- Recruitment module: candidate assessments, ranking, exportable reports, basic webcam-snapshot proctoring.
-- Certificates & badges: signed PDF certificates stored in Storage, public verification URL.
-
-## Phase 11 — Ads & Affiliates (optional)
-
-- AdSense slots for free-tier users (banner + interstitial between exams).
-- Affiliate links table + click tracking edge function.
-
-## Phase 12 — Hardening & Launch
-
-- RLS policies audited per table; security memory updated.
-- Structured logging in every edge function, retry + idempotency keys for cron jobs.
-- Rate limits per user via Postgres function.
-- Lighthouse pass (perf, a11y, SEO), meta tags, JSON-LD, sitemap.
-- Cost dashboard page (admin) showing AI tokens, DB rows, storage.
-
----
-
-## Technical details (for reference)
-
-### Stack mapping (spec → Lovable equivalent)
-| Spec | Built as |
-|---|---|
-| Expo React Native | React + Vite PWA (mobile-first), installable via manifest |
-| Firebase Auth | Supabase Auth (email + Google) |
-| Firestore | Postgres (Lovable Cloud) |
-| Realtime DB | Supabase Realtime |
-| Cloud Run | Supabase Edge Functions (Deno) |
-| Cloud Scheduler | pg_cron |
-| Cloud Tasks / Pub/Sub | pg_cron + Postgres queue table |
-| Secret Manager | Lovable Cloud secrets |
-| RevenueCat | Stripe (Lovable built-in payments) |
-| Gemini direct | Lovable AI Gateway (Gemini 2.5/3, GPT-5) |
-| AdMob | Google AdSense (web) |
-
-### Core data model (high level)
 ```text
-auth.users ──┬── profiles
-             ├── user_roles ── app_role
-             ├── user_skill_profile
-             ├── exam_attempts ── responses
-             ├── streaks / user_badges
-             ├── entitlements ── stripe events
-             └── org_members ── organizations ── org_seats
-
-question_bank ◄── generated_questions ◄── ai_cache
-gk_articles ── gk_questions ── daily_gk_sets
-matches ── match_players ── match_events
-experiments ── assignments ── outcomes
+SSC-CGL, UPSC-CSE, IBPS-PO, SBI-PO, CAT, NEET, JEE-MAIN,
+RRB-NTPC, GATE-CS, CTET
 ```
 
-### Cost-control rules baked into the build
-1. Adaptive engine = pure SQL/TS; never calls LLM mid-exam.
-2. All AI outputs hashed and cached in `ai_cache`; lookup before any Gemini call.
-3. Exam start = 1 RPC returning full payload; submit = 1 batched insert.
-4. GK summarization batched (10–20 articles per Gemini call).
-5. Default model `google/gemini-3-flash-preview`; escalate to Pro only for admin/premium evaluations.
-6. Leaderboards via materialized views, not live aggregation.
+30 topics spread across 6 buckets (5 each):
 
-### What I'll deliver in Phase 1 if you approve
-- Lovable Cloud enabled
-- Design system + mobile shell with bottom tab nav
-- Auth (email + Google) + guest mode
-- `profiles`, `user_roles`, `has_role()` with RLS
-- Onboarding flow + Profile/Settings screens
-- Installable web manifest
+```text
+Math:       Arithmetic, Algebra, Geometry, Mensuration, DI
+English:    Grammar, Vocabulary, RC, Cloze, Para-Jumbles
+GK:         Indian History, Geography, Polity, Economy, Current Affairs
+Reasoning:  Verbal, Non-Verbal, Logical, Analytical, Puzzles
+Science:    Physics, Chemistry, Biology, Environment, Tech
+CS:         DSA, OS, DBMS, Networks, Programming
+```
 
-After Phase 1 ships, say "next phase" (or pick a specific one) and I'll build it.
+Each (exam, topic) pair is mapped through a weighted matrix so SSC-CGL leans Math/English/GK/Reasoning, GATE-CS leans CS, NEET leans Science, etc.
 
----
+### 2. Question bank seed (~3,000 rows)
 
-## Confirm to proceed
+For each `(exam, topic)` pair allowed by the matrix, generate 5 questions across difficulty 1–5. Realistic stems (e.g., "What is 15% of 240?", "Identify the synonym of 'ubiquitous'", "Who wrote the Indian Constitution's preamble?") with 4 options, `correct_index`, IRT params (`irt_a=0.8–1.4`, `irt_b = difficulty-3`, `irt_c=0.22`), `approved=true`, `source='seed'`.
 
-Reply **"start phase 1"** to begin, or tell me to reorder/merge phases.
+Generated via a single SQL migration using `generate_series` + a curated CTE of stems per topic.
+
+### 3. Affiliate / book / ad catalogue
+
+~15 rows in `affiliate_products` covering exam-targeted books ("Lucent GK", "RS Aggarwal Quant", "Wren & Martin", "Cormen DSA", etc.) with `target_tiers`, `target_topics`, `min_accuracy`/`max_accuracy` bands so the existing `recommend_for_user` RPC has variety to choose from.
+
+### 4. Ads settings & billing plans
+
+Confirm `ads_settings` rows exist for free/premium/pro. Add 3 `billing_plans` rows if missing (Free, Premium ₹299/mo, Pro ₹999/mo).
+
+### 5. Simulation layer (new, isolated)
+
+Three new tables, **no auth.users FK** so they're populated entirely from SQL:
+
+- `sim_users` (1,000 rows): `id`, `display_name`, `tier`, `target_exam`, `skill_theta` (–2..+2), `created_at`
+- `sim_attempts`: per user, 5–15 attempts across random (exam, topic), with `score`, `accuracy`, `theta` computed from skill vs. question difficulty using the 3PL formula
+- `sim_responses`: per attempt, one row per question with `is_correct` sampled from `p3pl(theta, a, b, c)`
+
+These tables get the same RLS treatment (admin-only) and grants. They live alongside the real tables so the app continues to work normally for actual signed-in users.
+
+### 6. Analytics views over the simulation
+
+A handful of read-only views:
+
+- `sim_kpi_overview` — totals, avg accuracy, tier mix
+- `sim_kpi_exam_topics` — attempts & accuracy per (exam, topic)
+- `sim_kpi_cohorts` — bucketed by accuracy band (struggling / improving / high_performer) using the same thresholds as `label_user_cohorts`
+
+### 7. Validation report
+
+After the migration runs, I'll execute a series of `psql` checks and print a single report:
+
+```text
+Exams seeded:            10
+Topics seeded:           30
+Question bank rows:      ~3,000   (approved=true)
+Coverage gaps:           0 (every allowed exam×topic has ≥5 Qs)
+Affiliate products:      15
+Sim users:               1,000
+Sim attempts:            ~10,000
+Sim responses:           ~100,000
+Avg accuracy by tier:    free X.XX  premium Y.YY  pro Z.ZZ
+Cohort distribution:     {struggling: …, improving: …, high_performer: …}
+Recommendations smoke:   recommend_for_user(<sample sim user>) → top 5 items
+start-exam dry-run:      bandit picks across 5 difficulty bands for SSC-CGL/Math
+```
+
+If any check fails (e.g., a topic has zero questions, or recommendations return nothing), I patch the seed and re-run before reporting back.
+
+## Out of scope / honest limits
+
+- **No real 1,000 auth users.** Anything tied to `auth.users` (real `profiles`, `user_stats`, leaderboard, real `exam_attempts`) stays empty for synthetic users — the simulation is the substitute. You can sign in yourself to walk the live UI flow against the seeded bank.
+- **AI generation is not exercised** here — questions are curated seeds, not LLM-generated. The LLM path (admin → generate-questions) remains available and untouched.
+- **Payments** aren't exercised; tier is just stamped on `sim_users`.
+
+## Technical plan (execution order)
+
+1. Migration A — `question_bank` seed (3k rows), `affiliate_products` seed, `ads_settings` + `billing_plans` upsert.
+2. Migration B — `sim_users`, `sim_attempts`, `sim_responses` tables + grants + admin RLS + the 3 analytics views.
+3. Data insert (via insert tool, not migration) — generate 1,000 sim users, ~10k attempts, ~100k responses using `generate_series` and the 3PL model.
+4. Run validation queries with `psql` and produce the report above.
+
+Approve and I'll execute steps 1–4 in order.
