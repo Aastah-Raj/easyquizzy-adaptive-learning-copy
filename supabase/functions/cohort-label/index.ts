@@ -34,22 +34,25 @@ Deno.serve(async (req) => {
   }
 
   const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
-  const { data: count, error: e1 } = await admin.rpc("label_user_cohorts");
-  if (e1) {
-    return new Response(JSON.stringify({ error: e1.message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-  const { data: dist, error: e2 } = await admin.rpc("kpi_cohort_distribution");
-  if (e2) {
-    return new Response(JSON.stringify({ error: e2.message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+  const url = new URL(req.url);
+  const metricsOnly = url.searchParams.get("metrics") === "1";
+
+  if (!metricsOnly) {
+    const { error: e1 } = await admin.rpc("label_user_cohorts");
+    if (e1) {
+      return new Response(JSON.stringify({ error: e1.message }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
   }
 
-  return new Response(JSON.stringify({ labeled: count, distribution: dist }), {
+  const [{ data: dist }, { data: metrics }] = await Promise.all([
+    admin.rpc("kpi_cohort_distribution"),
+    admin.rpc("kpi_cohort_metrics"),
+  ]);
+
+  return new Response(JSON.stringify({ distribution: dist, metrics }), {
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 });
