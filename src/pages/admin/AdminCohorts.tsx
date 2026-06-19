@@ -118,16 +118,17 @@ export default function AdminCohorts() {
   };
 
   const resetFilters = () => {
-    setFrom(subDays(new Date(), 30));
+    setFrom(subDays(new Date(), 14));
     setTo(new Date());
     setPlatform("all");
     setDifficulty("all");
+    setTier("all");
     setSearch("");
   };
 
   const total = filtered.reduce((s, r) => s + r.users, 0);
   const hasActiveFilter =
-    platform !== "all" || difficulty !== "all" || search.trim().length > 0;
+    platform !== "all" || difficulty !== "all" || tier !== "all" || search.trim().length > 0;
 
   return (
     <div className="mx-auto min-h-dvh max-w-3xl px-4 pb-10">
@@ -155,7 +156,7 @@ export default function AdminCohorts() {
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           <DateField label="From" value={from} onChange={setFrom} />
           <DateField label="To" value={to} onChange={setTo} />
 
@@ -174,6 +175,16 @@ export default function AdminCohorts() {
               <SelectItem value="easy">Easy (≥70%)</SelectItem>
               <SelectItem value="medium">Medium (40–70%)</SelectItem>
               <SelectItem value="hard">Hard (&lt;40%)</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select value={tier} onValueChange={setTier}>
+            <SelectTrigger><SelectValue placeholder="Subscription" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All subscriptions</SelectItem>
+              <SelectItem value="free">Free</SelectItem>
+              <SelectItem value="premium">Premium</SelectItem>
+              <SelectItem value="pro">Pro</SelectItem>
             </SelectContent>
           </Select>
         </div>
