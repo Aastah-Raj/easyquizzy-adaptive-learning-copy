@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ScreenGuardNative } from "@/plugins/screenGuard";
 
 /**
  * Best-effort anti-screen-capture guard for exam sessions.
