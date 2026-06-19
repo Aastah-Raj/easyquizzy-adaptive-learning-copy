@@ -37,6 +37,19 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const metricsOnly = url.searchParams.get("metrics") === "1";
 
+  let body: Record<string, unknown> = {};
+  try { body = await req.json(); } catch { /* no body */ }
+
+  const filters = {
+    _from: (body._from as string) ?? null,
+    _to: (body._to as string) ?? null,
+    _exam_type: (body._exam_type as string) || null,
+    _difficulty: (body._difficulty as string) || null,
+  };
+  // Strip nulls so Postgres defaults kick in for _from/_to
+  const rpcArgs: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(filters)) if (v !== null) rpcArgs[k] = v;
+
   if (!metricsOnly) {
     const { error: e1 } = await admin.rpc("label_user_cohorts");
     if (e1) {
@@ -47,12 +60,13 @@ Deno.serve(async (req) => {
     }
   }
 
-  const [{ data: dist }, { data: metrics }] = await Promise.all([
+  const [{ data: dist }, { data: metrics }, { data: examTypes }] = await Promise.all([
     admin.rpc("kpi_cohort_distribution"),
-    admin.rpc("kpi_cohort_metrics"),
+    admin.rpc("kpi_cohort_metrics", rpcArgs),
+    admin.rpc("kpi_exam_types"),
   ]);
 
-  return new Response(JSON.stringify({ distribution: dist, metrics }), {
+  return new Response(JSON.stringify({ distribution: dist, metrics, exam_types: examTypes }), {
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 });

@@ -989,7 +989,12 @@ export type Database = {
         }[]
       }
       kpi_cohort_metrics: {
-        Args: never
+        Args: {
+          _difficulty?: string
+          _exam_type?: string
+          _from?: string
+          _to?: string
+        }
         Returns: {
           completion_rate: number
           label: Database["public"]["Enums"]["cohort_label"]
@@ -1012,6 +1017,12 @@ export type Database = {
           avg_accuracy: number
           avg_score: number
           topic: string
+        }[]
+      }
+      kpi_exam_types: {
+        Args: never
+        Returns: {
+          exam_type: string
         }[]
       }
       kpi_gk_engagement: {

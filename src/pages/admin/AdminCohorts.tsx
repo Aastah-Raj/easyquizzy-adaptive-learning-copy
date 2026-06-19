@@ -1,9 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, Link } from "react-router-dom";
+import { format, subDays } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Loader2, ArrowLeft, Users, RefreshCw, CheckCircle2, Target, TrendingUp } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import {
+  Loader2, ArrowLeft, Users, RefreshCw, CheckCircle2, Target, TrendingUp,
+  CalendarIcon, Search, X,
+} from "lucide-react";
 import { toast } from "sonner";
 
 type Metric = {
@@ -28,21 +39,45 @@ const LABELS: Record<string, { name: string; tone: string }> = {
 export default function AdminCohorts() {
   const { isAdmin, loading } = useAuth();
   const [metrics, setMetrics] = useState<Metric[]>([]);
+  const [examTypes, setExamTypes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState(true);
 
+  // Filters
+  const [from, setFrom] = useState<Date | undefined>(subDays(new Date(), 30));
+  const [to, setTo] = useState<Date | undefined>(new Date());
+  const [platform, setPlatform] = useState<string>("all");
+  const [difficulty, setDifficulty] = useState<string>("all");
+  const [search, setSearch] = useState("");
+
   const load = async (recompute = false) => {
     setFetching(true);
+    const body = {
+      _from: from?.toISOString(),
+      _to: to?.toISOString(),
+      _exam_type: platform === "all" ? null : platform,
+      _difficulty: difficulty === "all" ? null : difficulty,
+    };
     const { data, error } = await supabase.functions.invoke(
       `cohort-label${recompute ? "" : "?metrics=1"}`,
-      { body: {} },
+      { body },
     );
     setFetching(false);
     if (error) { toast.error(error.message); return; }
     setMetrics((data?.metrics ?? []) as Metric[]);
+    setExamTypes(((data?.exam_types ?? []) as { exam_type: string }[]).map(e => e.exam_type));
   };
 
-  useEffect(() => { if (isAdmin) load(false); }, [isAdmin]);
+  useEffect(() => { if (isAdmin) load(false); }, [isAdmin, from, to, platform, difficulty]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return metrics;
+    return metrics.filter(m =>
+      m.label.toLowerCase().includes(q) ||
+      (LABELS[m.label]?.name.toLowerCase().includes(q) ?? false),
+    );
+  }, [metrics, search]);
 
   if (loading) return <div className="flex min-h-dvh items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>;
   if (!isAdmin) return <Navigate to="/app" replace />;
@@ -54,7 +89,17 @@ export default function AdminCohorts() {
     toast.success("Cohorts recomputed");
   };
 
-  const total = metrics.reduce((s, r) => s + r.users, 0);
+  const resetFilters = () => {
+    setFrom(subDays(new Date(), 30));
+    setTo(new Date());
+    setPlatform("all");
+    setDifficulty("all");
+    setSearch("");
+  };
+
+  const total = filtered.reduce((s, r) => s + r.users, 0);
+  const hasActiveFilter =
+    platform !== "all" || difficulty !== "all" || search.trim().length > 0;
 
   return (
     <div className="mx-auto min-h-dvh max-w-3xl px-4 pb-10">
@@ -66,19 +111,64 @@ export default function AdminCohorts() {
         </div>
         <Button size="sm" onClick={runLabeler} disabled={busy}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-          <span className="ml-2">Recompute</span>
+          <span className="ml-2 hidden sm:inline">Recompute</span>
         </Button>
       </header>
 
-      <div className="mt-5 space-y-3">
+      {/* Filter bar */}
+      <div className="mt-4 space-y-3 rounded-2xl border border-border bg-card p-3 shadow-soft">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search cohort…"
+            className="pl-9"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <DateField label="From" value={from} onChange={setFrom} />
+          <DateField label="To" value={to} onChange={setTo} />
+
+          <Select value={platform} onValueChange={setPlatform}>
+            <SelectTrigger><SelectValue placeholder="Platform" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All platforms</SelectItem>
+              {examTypes.map(et => <SelectItem key={et} value={et}>{et}</SelectItem>)}
+            </SelectContent>
+          </Select>
+
+          <Select value={difficulty} onValueChange={setDifficulty}>
+            <SelectTrigger><SelectValue placeholder="Difficulty" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All difficulty</SelectItem>
+              <SelectItem value="easy">Easy (≥70%)</SelectItem>
+              <SelectItem value="medium">Medium (40–70%)</SelectItem>
+              <SelectItem value="hard">Hard (&lt;40%)</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {hasActiveFilter && (
+          <button
+            onClick={resetFilters}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-3 w-3" /> Clear filters
+          </button>
+        )}
+      </div>
+
+      <div className="mt-4 space-y-3">
         {fetching ? (
           <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-        ) : metrics.length === 0 ? (
+        ) : filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-            No cohorts yet. Tap <strong>Recompute</strong> to run the labeler.
+            No cohorts match these filters.
           </div>
         ) : (
-          metrics.map((r) => {
+          filtered.map((r) => {
             const meta = LABELS[r.label] ?? { name: r.label, tone: "bg-muted text-muted-foreground" };
             const pct = total > 0 ? Math.round((r.users / total) * 100) : 0;
             return (
@@ -100,10 +190,29 @@ export default function AdminCohorts() {
           })
         )}
         {total > 0 && (
-          <p className="pt-2 text-center text-xs text-muted-foreground">Total labeled: {total}</p>
+          <p className="pt-2 text-center text-xs text-muted-foreground">Total in view: {total} users</p>
         )}
       </div>
     </div>
+  );
+}
+
+function DateField({ label, value, onChange }: { label: string; value?: Date; onChange: (d?: Date) => void }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          className={cn("justify-start text-left font-normal", !value && "text-muted-foreground")}
+        >
+          <CalendarIcon className="mr-2 h-4 w-4" />
+          {value ? format(value, "MMM d") : <span>{label}</span>}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="start">
+        <Calendar mode="single" selected={value} onSelect={onChange} initialFocus className={cn("p-3 pointer-events-auto")} />
+      </PopoverContent>
+    </Popover>
   );
 }
 
