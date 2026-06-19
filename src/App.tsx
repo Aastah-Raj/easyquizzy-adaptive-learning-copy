@@ -19,6 +19,7 @@ import ExamResults from "@/pages/app/ExamResults";
 import AdminGenerate from "@/pages/admin/AdminGenerate";
 import AdminInsights from "@/pages/admin/AdminInsights";
 import AdminPlans from "@/pages/admin/AdminPlans";
+import AdminCohorts from "@/pages/admin/AdminCohorts";
 import Leaderboard from "@/pages/app/Leaderboard";
 import Battle from "@/pages/app/Battle";
 import Pricing from "@/pages/app/Pricing";
@@ -105,6 +106,14 @@ const App = () => (
               element={
                 <RequireAuth>
                   <AdminPlans />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/admin/cohorts"
+              element={
+                <RequireAuth>
+                  <AdminCohorts />
                 </RequireAuth>
               }
             />
