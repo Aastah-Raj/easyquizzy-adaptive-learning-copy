@@ -140,16 +140,3 @@
   .safe-bottom         { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
   .safe-top            { padding-top: max(0.5rem, env(safe-area-inset-top)); }
 }
-
-/* Best-effort anti screen-capture hint during active exams */
-body.exam-no-capture {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-body.exam-no-capture * {
-  -webkit-user-drag: none;
-}
-@media (display-capture) {
-  body.exam-no-capture { visibility: hidden !important; }
-}
