@@ -21,6 +21,7 @@ import AdminInsights from "@/pages/admin/AdminInsights";
 import AdminPlans from "@/pages/admin/AdminPlans";
 import AdminCohorts from "@/pages/admin/AdminCohorts";
 import AdminAds from "@/pages/admin/AdminAds";
+import AdminRecommendations from "@/pages/admin/AdminRecommendations";
 import Leaderboard from "@/pages/app/Leaderboard";
 import Battle from "@/pages/app/Battle";
 import Pricing from "@/pages/app/Pricing";
