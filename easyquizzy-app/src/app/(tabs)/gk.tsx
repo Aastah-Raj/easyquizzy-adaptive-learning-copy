@@ -1,0 +1,158 @@
+import { useEffect, useState } from 'react';
+import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useAuth } from '../../hooks/useAuth';
+import { gkApi } from '../../lib/api';
+
+type GKQuestion = { id: string; question: string; options: string[]; correct_index: number; explanation: string; category: string };
+type DailySet = { id: string; set_date: string; brief: string | null };
+
+export default function GK() {
+  const { user } = useAuth();
+  const [loading, setLoading] = useState(true);
+  const [set, setSet] = useState<DailySet | null>(null);
+  const [questions, setQuestions] = useState<GKQuestion[]>([]);
+  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const [result, setResult] = useState<{ score: number; total: number; xp_earned: number } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const data = await gkApi.getToday();
+      setSet(data.set ?? null);
+      setQuestions(data.questions ?? []);
+      if (data.previous_attempt) {
+        setSubmitted(true);
+        setResult({ score: data.previous_attempt.score, total: data.previous_attempt.total, xp_earned: 0 });
+        const ansMap: Record<string, number> = {};
+        for (const a of data.previous_attempt.answers ?? []) ansMap[a.question_id] = a.selected_index;
+        setAnswers(ansMap);
+      }
+    } catch {
+      setSet(null);
+      setQuestions([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, [user?.id]);
+
+  async function submit() {
+    if (!set || submitting) return;
+    setSubmitting(true);
+    const payload = Object.entries(answers).map(([question_id, selected_index]) => ({ question_id, selected_index }));
+    try {
+      const data = await gkApi.submit(set.id, payload);
+      setSubmitted(true);
+      setResult({ score: data.score, total: data.total, xp_earned: data.xp_earned });
+      Alert.alert('🎉 Done!', `+${data.xp_earned} XP earned!`);
+    } catch (err: any) {
+      Alert.alert('Error', err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) return <View style={styles.center}><Text>Loading...</Text></View>;
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.title}>Daily GK</Text>
+        <Text style={styles.subtitle}>{set ? new Date(set.set_date).toDateString() : 'No quiz yet'}</Text>
+
+        {!set || questions.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={styles.emptyText}>No GK quiz available yet. Check back soon!</Text>
+          </View>
+        ) : (
+          <>
+            {set.brief && (
+              <View style={styles.brief}>
+                <Text style={styles.briefTitle}>Today's Brief</Text>
+                <Text style={styles.briefText}>{set.brief}</Text>
+              </View>
+            )}
+
+            {result && (
+              <View style={styles.result}>
+                <Text style={styles.resultLabel}>Your score</Text>
+                <Text style={styles.resultScore}>{result.score} / {result.total}</Text>
+                {result.xp_earned > 0 && <Text style={styles.resultXp}>+{result.xp_earned} XP earned</Text>}
+              </View>
+            )}
+
+            {questions.map((q, i) => {
+              const selected = answers[q.id];
+              return (
+                <View key={q.id} style={styles.qCard}>
+                  <Text style={styles.qCategory}>{q.category} · Q{i + 1}</Text>
+                  <Text style={styles.qText}>{q.question}</Text>
+                  {q.options.map((opt, idx) => {
+                    const isSel = selected === idx;
+                    const isCorrect = submitted && idx === q.correct_index;
+                    const isWrong = submitted && isSel && idx !== q.correct_index;
+                    return (
+                      <TouchableOpacity
+                        key={idx}
+                        disabled={submitted}
+                        onPress={() => setAnswers(a => ({ ...a, [q.id]: idx }))}
+                        style={[styles.option, isCorrect && styles.optionCorrect, isWrong && styles.optionWrong, isSel && !submitted && styles.optionSelected]}
+                      >
+                        <Text style={styles.optionText}>{opt}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  {submitted && q.explanation && (
+                    <Text style={styles.explanation}>💡 {q.explanation}</Text>
+                  )}
+                </View>
+              );
+            })}
+
+            {!submitted && (
+              <TouchableOpacity
+                style={[styles.submitBtn, (submitting || Object.keys(answers).length !== questions.length) && styles.submitBtnDisabled]}
+                disabled={submitting || Object.keys(answers).length !== questions.length}
+                onPress={submit}
+              >
+                <Text style={styles.submitBtnText}>{submitting ? 'Submitting...' : `Submit (${Object.keys(answers).length}/${questions.length})`}</Text>
+              </TouchableOpacity>
+            )}
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#f8fafc' },
+  content: { padding: 20, paddingBottom: 40 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  title: { fontSize: 24, fontWeight: '800', color: '#1e293b', marginBottom: 4 },
+  subtitle: { fontSize: 14, color: '#64748b', marginBottom: 20 },
+  empty: { padding: 40, alignItems: 'center' },
+  emptyText: { color: '#94a3b8', textAlign: 'center' },
+  brief: { backgroundColor: '#6366f1', borderRadius: 16, padding: 16, marginBottom: 16 },
+  briefTitle: { color: '#c7d2fe', fontSize: 11, fontWeight: '700', marginBottom: 6 },
+  briefText: { color: '#fff', fontSize: 14, lineHeight: 20 },
+  result: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 16, alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
+  resultLabel: { fontSize: 12, color: '#64748b', marginBottom: 4 },
+  resultScore: { fontSize: 32, fontWeight: '800', color: '#6366f1' },
+  resultXp: { fontSize: 13, color: '#10b981', marginTop: 4 },
+  qCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 12, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
+  qCategory: { fontSize: 11, color: '#94a3b8', fontWeight: '700', marginBottom: 8 },
+  qText: { fontSize: 15, fontWeight: '600', color: '#1e293b', marginBottom: 12 },
+  option: { borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, marginBottom: 8 },
+  optionSelected: { borderColor: '#6366f1', backgroundColor: '#eef2ff' },
+  optionCorrect: { borderColor: '#10b981', backgroundColor: '#d1fae5' },
+  optionWrong: { borderColor: '#ef4444', backgroundColor: '#fee2e2' },
+  optionText: { fontSize: 14, color: '#1e293b' },
+  explanation: { fontSize: 12, color: '#64748b', marginTop: 8, lineHeight: 18 },
+  submitBtn: { backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginTop: 8 },
+  submitBtnDisabled: { backgroundColor: '#c7d2fe' },
+  submitBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+});

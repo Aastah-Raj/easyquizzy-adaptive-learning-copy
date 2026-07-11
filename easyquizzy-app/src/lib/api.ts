@@ -1,0 +1,206 @@
+// Central API client for React Native app
+// Change BASE_URL to your production server when deploying
+
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+// export const BASE_URL = "http://localhost:8000"; 
+// export const BASE_URL = "http://192.168.1.9:8000";
+export const BASE_URL = "https://sauna-galley-supremacy.ngrok-free.dev";
+
+// ─── Token Management ─────────────────────────────────────
+export async function getToken(): Promise<string | null> {
+  return await AsyncStorage.getItem("access_token");
+}
+
+export async function setToken(token: string) {
+  await AsyncStorage.setItem("access_token", token);
+}
+
+export async function removeToken() {
+  await AsyncStorage.removeItem("access_token");
+  await AsyncStorage.removeItem("current_user");
+}
+
+export async function getUser() {
+  const raw = await AsyncStorage.getItem("current_user");
+  return raw ? JSON.parse(raw) : null;
+}
+
+export async function setUser(user: any) {
+  await AsyncStorage.setItem("current_user", JSON.stringify(user));
+}
+
+// ─── Base Fetch ───────────────────────────────────────────
+async function apiFetch(path: string, options: RequestInit = {}) {
+  const token = await getToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "ngrok-skip-browser-warning": "true",
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+
+  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw new Error(data.detail || "Request failed");
+  }
+  return data;
+}
+
+// ─── Auth APIs ────────────────────────────────────────────
+export const authApi = {
+  signup: (email: string, password: string, display_name: string) =>
+    apiFetch("/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({ email, password, display_name }),
+    }),
+
+  signin: (email: string, password: string) =>
+    apiFetch("/auth/signin", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+
+  guest: () =>
+    apiFetch("/auth/guest", { method: "POST" }),
+
+  googleSignIn: (code: string, redirect_uri: string) =>
+    apiFetch("/auth/google/callback", {
+      method: "POST",
+      body: JSON.stringify({ code, redirect_uri }),
+    }),
+
+  forgotPassword: (email: string) =>
+    apiFetch("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+
+  resetPassword: (email: string, otp: string, new_password: string) =>
+    apiFetch("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ email, otp, new_password }),
+    }),
+
+  me: async () => {
+    const token = await getToken();
+    return apiFetch("/auth/me?token=" + token);
+  },
+
+  signout: async () => {
+    await removeToken();
+    return apiFetch("/auth/signout", { method: "POST" });
+  },
+};
+
+// ─── Profile APIs ─────────────────────────────────────────
+export const profileApi = {
+  get: () => apiFetch("/profile/"),
+
+  onboard: (target_exams: string[], ui_mode: string) =>
+    apiFetch("/profile/onboard", {
+      method: "PATCH",
+      body: JSON.stringify({ target_exams, ui_mode }),
+    }),
+
+  update: (display_name?: string, ui_mode?: string) =>
+    apiFetch("/profile/", {
+      method: "PATCH",
+      body: JSON.stringify({ display_name, ui_mode }),
+    }),
+
+  getBadges: () => apiFetch("/profile/badges"),
+};
+
+// ─── Stats APIs ───────────────────────────────────────────
+export const statsApi = {
+  get: () => apiFetch("/stats/"),
+  getEntitlements: () => apiFetch("/stats/entitlements"),
+  getLeaderboard: () => apiFetch("/stats/leaderboard"),
+};
+
+// ─── Quiz APIs ────────────────────────────────────────────
+export const quizApi = {
+  start: (exam_type: string, topic: string | null, num_questions: number, duration_seconds: number) =>
+    apiFetch("/quiz/start", {
+      method: "POST",
+      body: JSON.stringify({ exam_type, topic, num_questions, duration_seconds }),
+    }),
+
+  submit: (attempt_id: string, answers: any[]) =>
+    apiFetch("/quiz/submit", {
+      method: "POST",
+      body: JSON.stringify({ attempt_id, answers }),
+    }),
+};
+
+// ─── GK APIs ─────────────────────────────────────────────
+export const gkApi = {
+  getToday: () => apiFetch("/gk/today"),
+
+  submit: (set_id: string, answers: { question_id: string; selected_index: number }[]) =>
+    apiFetch("/gk/submit", {
+      method: "POST",
+      body: JSON.stringify({ set_id, answers }),
+    }),
+};
+
+// ─── Battle APIs ──────────────────────────────────────────
+export const battleApi = {
+  join: (topic: string, difficulty: number, num_questions: number) =>
+    apiFetch("/battle/join", {
+      method: "POST",
+      body: JSON.stringify({ topic, difficulty, num_questions }),
+    }),
+
+  getRoom: (room_id: string) => apiFetch(`/battle/${room_id}`),
+
+  answer: (room_id: string, question_idx: number, selected_index: number, time_ms: number) =>
+    apiFetch("/battle/answer", {
+      method: "POST",
+      body: JSON.stringify({ room_id, question_idx, selected_index, time_ms }),
+    }),
+};
+
+// ─── Admin APIs ───────────────────────────────────────────
+export const adminApi = {
+  generateQuestions: (params: any) =>
+    apiFetch("/admin/generate-questions", { method: "POST", body: JSON.stringify(params) }),
+
+  getJobs: () => apiFetch("/admin/generation-jobs"),
+
+  generateGk: (count: number = 5) =>
+    apiFetch("/admin/generate-gk", { method: "POST", body: JSON.stringify({ count }) }),
+
+  getAdsSettings: () => apiFetch("/admin/ads-settings"),
+
+  updateAdsSettings: (tier: string, ads_enabled: boolean, affiliates_enabled: boolean) =>
+    apiFetch("/admin/ads-settings", {
+      method: "PUT",
+      body: JSON.stringify({ tier, ads_enabled, affiliates_enabled }),
+    }),
+
+  getBillingPlans: () => apiFetch("/admin/billing-plans"),
+  createBillingPlan: (plan: any) =>
+    apiFetch("/admin/billing-plans", { method: "POST", body: JSON.stringify(plan) }),
+  updateBillingPlan: (id: string, plan: any) =>
+    apiFetch(`/admin/billing-plans/${id}`, { method: "PUT", body: JSON.stringify(plan) }),
+  deleteBillingPlan: (id: string) =>
+    apiFetch(`/admin/billing-plans/${id}`, { method: "DELETE" }),
+
+  getAffiliateProducts: () => apiFetch("/admin/affiliate-products"),
+  createAffiliateProduct: (product: any) =>
+    apiFetch("/admin/affiliate-products", { method: "POST", body: JSON.stringify(product) }),
+  updateAffiliateProduct: (id: string, patch: any) =>
+    apiFetch(`/admin/affiliate-products/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteAffiliateProduct: (id: string) =>
+    apiFetch(`/admin/affiliate-products/${id}`, { method: "DELETE" }),
+
+  getCohortMetrics: () => apiFetch("/admin/cohort-metrics"),
+  getKpi: () => apiFetch("/admin/kpi"),
+
+  getAiInsights: (messages: { role: string; content: string }[]) =>
+    apiFetch("/admin/ai-insights", { method: "POST", body: JSON.stringify({ messages }) }),
+};
