@@ -1,13 +1,13 @@
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { battleApi } from "@/integrations/api";
+import { Loader2, Swords } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Loader2, Swords } from "lucide-react";
 
-const TOPICS = ["math","english","gk","science","reasoning","cs"];
+const TOPICS = ["math", "english", "gk", "science", "reasoning", "cs"];
 
 export default function Multiplayer() {
   const navigate = useNavigate();
@@ -19,13 +19,8 @@ export default function Multiplayer() {
   const findMatch = async () => {
     setBusy(true);
     try {
-      const { data, error } = await supabase.functions.invoke("mp-matchmake", {
-        body: { topic, difficulty, num_questions: num },
-      });
-      if (error) throw error;
-      if ((data as any)?.error) throw new Error((data as any).error);
-      const room = (data as any).room;
-      navigate(`/app/battle/${room.id}`);
+      const data = await battleApi.join(topic, difficulty, num);
+      navigate(`/app/battle/${data.room_id}`);
     } catch (e: any) {
       toast.error(e.message ?? "Matchmaking failed");
     } finally {
@@ -55,14 +50,14 @@ export default function Multiplayer() {
           <Label>Difficulty</Label>
           <Select value={String(difficulty)} onValueChange={(v) => setDifficulty(+v)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>{[1,2,3,4,5].map(d => <SelectItem key={d} value={String(d)}>Level {d}</SelectItem>)}</SelectContent>
+            <SelectContent>{[1, 2, 3, 4, 5].map(d => <SelectItem key={d} value={String(d)}>Level {d}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         <div>
           <Label>Questions</Label>
           <Select value={String(num)} onValueChange={(v) => setNum(+v)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>{[3,5,7,10].map(n => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
+            <SelectContent>{[3, 5, 7, 10].map(n => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         <Button onClick={findMatch} disabled={busy} size="lg" className="w-full bg-gradient-primary">

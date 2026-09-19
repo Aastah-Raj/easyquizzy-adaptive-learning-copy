@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { toast } from "sonner";
+import { saveAuthResponse, useAuth } from "@/hooks/useAuth";
+import { authApi } from "@/integrations/api";
 import { Brain, Loader2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 
 export default function Auth() {
   const [params] = useSearchParams();
@@ -24,42 +24,56 @@ export default function Auth() {
     if (user) navigate("/app", { replace: true });
   }, [user, navigate]);
 
+  // Handle Google OAuth callback
+  useEffect(() => {
+    const code = params.get("code");
+    if (code) {
+      setBusy(true);
+      authApi.googleCallback(code).then((res) => {
+        saveAuthResponse(res);
+        window.location.href = "/app";
+      }).catch((err) => {
+        toast.error(err.message);
+        setBusy(false);
+      });
+    }
+  }, []);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     try {
+      let res;
       if (mode === "signup") {
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            emailRedirectTo: `${window.location.origin}/app`,
-            data: { display_name: displayName },
-          },
-        });
-        if (error) throw error;
+        res = await authApi.signup(email, password, displayName);
         toast.success("Account created — welcome!");
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        res = await authApi.signin(email, password);
         toast.success("Welcome back!");
+      }
+      saveAuthResponse(res);
+      // Redirect based on onboarded status — full reload zaroori hai taaki
+      // AuthProvider ka context localStorage se naya token/user pick kare
+      if (!res.user.onboarded) {
+        window.location.href = "/onboarding";
+      } else {
+        window.location.href = "/app";
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Something went wrong";
       toast.error(msg);
-    } finally {
       setBusy(false);
     }
   }
 
   async function handleGoogle() {
     setBusy(true);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${window.location.origin}/app` },
-    });
-    if (error) {
-      toast.error(error.message);
+    try {
+      const { url } = await authApi.googleUrl();
+      window.location.href = url;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Google login failed";
+      toast.error(msg);
       setBusy(false);
     }
   }
@@ -67,13 +81,14 @@ export default function Auth() {
   async function handleGuest() {
     setBusy(true);
     try {
-      const { error } = await supabase.auth.signInAnonymously();
-      if (error) throw error;
+      const res = await authApi.guest();
+      saveAuthResponse(res);
       toast.success("Signed in as guest");
+      // Full reload zaroori hai taaki AuthProvider naya guest token pick kare
+      window.location.href = "/app";
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Guest mode failed";
       toast.error(msg);
-    } finally {
       setBusy(false);
     }
   }

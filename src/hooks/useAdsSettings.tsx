@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { useEntitlements } from "@/hooks/useEntitlements";
+import { useEffect, useState } from "react";
 
 export interface AdsSettings {
   tier: string;
@@ -12,24 +12,20 @@ const DEFAULT: AdsSettings = { tier: "free", ads_enabled: false, affiliates_enab
 
 export function useAdsSettings() {
   const { user } = useAuth();
+  const { ent } = useEntitlements();
   const [settings, setSettings] = useState<AdsSettings>(DEFAULT);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!user) { setSettings(DEFAULT); setLoading(false); return; }
-    let cancelled = false;
-    (async () => {
-      const { data } = await supabase.rpc("get_ads_settings_for_user", { _user_id: user.id });
-      const row = Array.isArray(data) ? data[0] : null;
-      if (!cancelled) {
-        setSettings(row
-          ? { tier: row.tier ?? "free", ads_enabled: !!row.ads_enabled, affiliates_enabled: !!row.affiliates_enabled }
-          : DEFAULT);
-        setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [user]);
+    // Free users see ads, premium users don't
+    setSettings({
+      tier: ent.tier,
+      ads_enabled: ent.tier === "free",
+      affiliates_enabled: true,
+    });
+    setLoading(false);
+  }, [user, ent.tier]);
 
   return { ...settings, loading };
 }

@@ -1,11 +1,11 @@
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/useAuth";
+import { profileApi } from "@/integrations/api";
+import { cn } from "@/lib/utils";
+import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
-import { cn } from "@/lib/utils";
 
 const EXAMS = [
   "UPSC", "SSC", "Banking", "CAT", "GRE", "GMAT",
@@ -36,18 +36,17 @@ export default function Onboarding() {
   async function finish() {
     if (!user) return;
     setBusy(true);
-    const { error } = await supabase
-      .from("profiles")
-      .update({ target_exams: exams, ui_mode: uiMode, onboarded: true })
-      .eq("id", user.id);
-    setBusy(false);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await profileApi.onboard(exams, uiMode);
+      document.documentElement.dataset.uiMode = uiMode;
+      toast.success("You're all set!");
+      navigate("/app", { replace: true });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Something went wrong";
+      toast.error(msg);
+    } finally {
+      setBusy(false);
     }
-    document.documentElement.dataset.uiMode = uiMode;
-    toast.success("You're all set!");
-    navigate("/app", { replace: true });
   }
 
   return (
@@ -91,12 +90,7 @@ export default function Onboarding() {
             })}
           </div>
           <div className="mt-auto pt-8">
-            <Button
-              size="lg"
-              className="w-full"
-              onClick={() => setStep(1)}
-              disabled={exams.length === 0}
-            >
+            <Button size="lg" className="w-full" onClick={() => setStep(1)} disabled={exams.length === 0}>
               Continue
             </Button>
           </div>
@@ -106,9 +100,7 @@ export default function Onboarding() {
       {step === 1 && (
         <>
           <h1 className="text-2xl font-bold">Pick your vibe</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Two looks — same powerful engine.
-          </p>
+          <p className="mt-1 text-sm text-muted-foreground">Two looks — same powerful engine.</p>
           <div className="mt-6 grid gap-3">
             {MODES.map((m) => {
               const active = uiMode === m.value;
@@ -119,9 +111,7 @@ export default function Onboarding() {
                   onClick={() => setUiMode(m.value)}
                   className={cn(
                     "rounded-2xl border-2 p-5 text-left transition-all",
-                    active
-                      ? "border-primary bg-primary/5 shadow-soft"
-                      : "border-border bg-card hover:border-primary/40",
+                    active ? "border-primary bg-primary/5 shadow-soft" : "border-border bg-card hover:border-primary/40",
                   )}
                 >
                   <div className="font-semibold">{m.title}</div>
@@ -131,9 +121,7 @@ export default function Onboarding() {
             })}
           </div>
           <div className="mt-auto grid grid-cols-2 gap-2 pt-8">
-            <Button variant="outline" size="lg" onClick={() => setStep(0)}>
-              Back
-            </Button>
+            <Button variant="outline" size="lg" onClick={() => setStep(0)}>Back</Button>
             <Button size="lg" onClick={finish} disabled={busy}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Finish

@@ -23,3 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 .env 
+easyquizzy.session.sql
+easyquizzy_backup.dump
+easyquizzy_backup2.dump
+*.dump

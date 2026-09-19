@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { recommendationsApi } from "@/integrations/api";
+import { useEffect, useState } from "react";
 
 export type RecommendationKind = "ad" | "book" | "course" | "affiliate";
 
@@ -27,18 +27,17 @@ export function useRecommendations(kind?: RecommendationKind, limit = 3) {
     let cancelled = false;
     (async () => {
       setLoading(true);
-      const { data, error } = await supabase.rpc("recommend_for_user", {
-        _user_id: user.id,
-        _kind: kind ?? null,
-        _limit: limit,
-      });
-      if (cancelled) return;
-      if (error) { setItems([]); setLoading(false); return; }
-      setItems((data ?? []) as Recommendation[]);
-      setLoading(false);
+      try {
+        const data = await recommendationsApi.get(kind, limit);
+        if (!cancelled) setItems(data ?? []);
+      } catch {
+        if (!cancelled) setItems([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     })();
     return () => { cancelled = true; };
-  }, [user, kind, limit]);
+  }, [user?.id, kind, limit]);
 
   return { items, loading };
 }

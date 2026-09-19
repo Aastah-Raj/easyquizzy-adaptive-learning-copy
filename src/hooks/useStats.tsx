@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { statsApi } from "@/integrations/api";
+import { useEffect, useState } from "react";
 
 export interface UserStats {
   user_id: string;
@@ -20,9 +20,14 @@ export function useStats() {
 
   const refresh = async () => {
     if (!user) { setStats(null); setLoading(false); return; }
-    const { data } = await supabase.from("user_stats").select("*").eq("user_id", user.id).maybeSingle();
-    setStats((data as UserStats) ?? null);
-    setLoading(false);
+    try {
+      const data = await statsApi.get();
+      setStats(data as UserStats);
+    } catch {
+      setStats(null);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => { refresh(); }, [user?.id]);

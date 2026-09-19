@@ -1,65 +1,73 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
-import type { Session, User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { authApi, getToken, getUser, removeToken, setToken, setUser } from "@/integrations/api";
+import { createContext, ReactNode, useContext, useEffect, useState } from "react";
 
 type AppRole = "user" | "premium" | "pro" | "admin" | "institution_admin";
 
+interface AppUser {
+  id: string;
+  email: string;
+  display_name: string;
+  onboarded: boolean;
+  target_exams: string[];
+  ui_mode: string;
+  avatar_url: string | null;
+  roles: AppRole[];
+  is_guest: boolean;
+}
+
 interface AuthContextValue {
-  user: User | null;
-  session: Session | null;
+  user: AppUser | null;
   loading: boolean;
   roles: AppRole[];
   isAdmin: boolean;
   signOut: () => Promise<void>;
+  // Keep session for compatibility
+  session: { user: AppUser } | null;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
-  const [user, setUser] = useState<User | null>(null);
-  const [roles, setRoles] = useState<AppRole[]>([]);
+  const [user, setUserState] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Set up listener BEFORE getSession (per Supabase guidance)
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      if (s?.user) {
-        // Defer to avoid deadlocks inside the listener
-        setTimeout(() => loadRoles(s.user.id), 0);
-      } else {
-        setRoles([]);
-      }
-    });
+    // Check if token exists in localStorage
+    const token = getToken();
+    const savedUser = getUser();
 
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      if (s?.user) loadRoles(s.user.id);
+    if (token && savedUser) {
+      setUserState(savedUser);
       setLoading(false);
-    });
 
-    return () => sub.subscription.unsubscribe();
+      // Verify token is still valid
+      authApi.me().then((data) => {
+        setUserState(data);
+        setUser(data);
+      }).catch(() => {
+        removeToken();
+        setUserState(null);
+      });
+    } else {
+      setLoading(false);
+    }
   }, []);
 
-  async function loadRoles(uid: string) {
-    const { data } = await supabase.from("user_roles").select("role").eq("user_id", uid);
-    setRoles((data ?? []).map((r: { role: AppRole }) => r.role));
+  async function signOut() {
+    await authApi.signout();
+    removeToken();
+    setUserState(null);
   }
 
-  async function signOut() {
-    await supabase.auth.signOut();
-  }
+  const roles = (user?.roles ?? []) as AppRole[];
 
   const value: AuthContextValue = {
     user,
-    session,
     loading,
     roles,
     isAdmin: roles.includes("admin"),
     signOut,
+    session: user ? { user } : null,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -69,4 +77,10 @@ export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used inside <AuthProvider>");
   return ctx;
+}
+
+// Helper to save user after login/signup
+export function saveAuthResponse(response: { access_token: string; user: AppUser }) {
+  setToken(response.access_token);
+  setUser(response.user);
 }

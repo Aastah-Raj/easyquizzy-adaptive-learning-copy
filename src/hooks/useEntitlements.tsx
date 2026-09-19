@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { statsApi } from "@/integrations/api";
+import { useEffect, useState } from "react";
 
 export interface Entitlements {
   tier: "free" | "premium" | "pro" | "elite";
@@ -23,17 +23,19 @@ export function useEntitlements() {
     if (!user) { setEnt(DEFAULT); setLoading(false); return; }
     let cancelled = false;
     (async () => {
-      const { data } = await supabase
-        .from("user_entitlements")
-        .select("tier, exam_passes, ai_credits, streak_freezes, premium_until")
-        .eq("user_id", user.id).maybeSingle();
-      if (!cancelled) {
-        setEnt(data ? { ...DEFAULT, ...(data as Partial<Entitlements>) } : DEFAULT);
-        setLoading(false);
+      try {
+        const data = await statsApi.getEntitlements();
+        if (!cancelled) {
+          setEnt(data ? { ...DEFAULT, ...data } : DEFAULT);
+        }
+      } catch {
+        if (!cancelled) setEnt(DEFAULT);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user?.id]);
 
   const isPremium = ent.tier === "premium" || ent.tier === "pro" || ent.tier === "elite";
   const isPro = ent.tier === "pro" || ent.tier === "elite";

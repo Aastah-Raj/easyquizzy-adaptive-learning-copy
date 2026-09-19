@@ -1,10 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/useAuth";
+import { battleApi } from "@/integrations/api";
+import { Clock, Loader2, Swords, Trophy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { Loader2, Swords, Trophy, Clock } from "lucide-react";
 
 interface Room {
   id: string;
@@ -21,6 +21,7 @@ interface Room {
   opponent_answers: any[];
   current_idx: number;
   winner_id: string | null;
+  question?: Question | null;
 }
 
 interface Question {
@@ -40,38 +41,27 @@ export default function Battle() {
   const [questionStart, setQuestionStart] = useState<number>(Date.now());
   const lastQIdxRef = useRef<number>(-1);
 
-  // Initial load
+  // Poll room every 2 seconds (replacing Supabase realtime)
   useEffect(() => {
     if (!roomId) return;
-    supabase.from("match_rooms").select("*").eq("id", roomId).maybeSingle().then(({ data }) => {
-      if (data) setRoom(data as Room);
-    });
+    const fetchRoom = () => {
+      battleApi.getRoom(roomId).then((data) => setRoom(data as Room)).catch(() => {});
+    };
+    fetchRoom();
+    const interval = setInterval(fetchRoom, 2000);
+    return () => clearInterval(interval);
   }, [roomId]);
 
-  // Realtime subscription
-  useEffect(() => {
-    if (!roomId) return;
-    const channel = supabase
-      .channel(`battle:${roomId}`)
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "match_rooms", filter: `id=eq.${roomId}` },
-        (payload) => setRoom(payload.new as Room))
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [roomId]);
-
-  // Load current question whenever current_idx changes
+  // Load current question when current_idx changes — ab backend room response ke saath aata hai
   useEffect(() => {
     if (!room || room.status !== "active") return;
-    const qid = room.question_ids[room.current_idx];
-    if (!qid) return;
     if (lastQIdxRef.current !== room.current_idx) {
       lastQIdxRef.current = room.current_idx;
       setSelected(null);
       setQuestionStart(Date.now());
-      supabase.from("question_bank").select("id, question, options").eq("id", qid).single().then(({ data }) => {
-        if (data) setQuestion({ id: data.id, question: data.question, options: data.options as string[] });
-      });
     }
+    // Har poll pe room.question update hota hai, usi se set karo
+    setQuestion(room.question ?? null);
   }, [room]);
 
   if (!room) return <Center><Loader2 className="h-6 w-6 animate-spin text-primary" /></Center>;
@@ -81,10 +71,9 @@ export default function Battle() {
   const oppScore = isHost ? room.opponent_score : room.host_score;
   const myAnswers = isHost ? room.host_answers : room.opponent_answers;
   const oppAnswers = isHost ? room.opponent_answers : room.host_answers;
-  const iAnswered = myAnswers.some((a: any) => a.idx === room.current_idx);
-  const oppAnsweredCurrent = oppAnswers.some((a: any) => a.idx === room.current_idx);
+  const iAnswered = (myAnswers || []).some((a: any) => a.idx === room.current_idx);
+  const oppAnsweredCurrent = (oppAnswers || []).some((a: any) => a.idx === room.current_idx);
 
-  // WAITING STATE
   if (room.status === "waiting") {
     return (
       <Center>
@@ -98,7 +87,6 @@ export default function Battle() {
     );
   }
 
-  // FINISHED STATE
   if (room.status === "finished") {
     const won = room.winner_id === user?.id;
     const draw = room.winner_id == null;
@@ -108,15 +96,9 @@ export default function Battle() {
           <Trophy className="mx-auto h-12 w-12" />
           <h1 className="mt-2 text-3xl font-bold">{draw ? "Draw!" : won ? "Victory!" : "Defeat"}</h1>
           <div className="mt-6 flex items-center justify-center gap-6 text-2xl font-bold">
-            <div>
-              <div className="text-xs uppercase opacity-80">You</div>
-              <div>{myScore}</div>
-            </div>
+            <div><div className="text-xs uppercase opacity-80">You</div><div>{myScore}</div></div>
             <div className="text-3xl opacity-60">vs</div>
-            <div>
-              <div className="text-xs uppercase opacity-80">Opponent</div>
-              <div>{oppScore}</div>
-            </div>
+            <div><div className="text-xs uppercase opacity-80">Opponent</div><div>{oppScore}</div></div>
           </div>
         </header>
         <div className="p-5 space-y-3">
@@ -127,17 +109,12 @@ export default function Battle() {
     );
   }
 
-  // ACTIVE STATE
   const submit = async (idx: number) => {
     if (iAnswered || submitting) return;
     setSubmitting(true);
     setSelected(idx);
     try {
-      const { data, error } = await supabase.functions.invoke("mp-answer", {
-        body: { room_id: room.id, question_idx: room.current_idx, selected_index: idx, time_ms: Date.now() - questionStart },
-      });
-      if (error) throw error;
-      if ((data as any)?.error) throw new Error((data as any).error);
+      await battleApi.answer(room.id, room.current_idx, idx, Date.now() - questionStart);
     } catch (e: any) {
       toast.error(e.message ?? "Failed to submit");
       setSelected(null);
@@ -150,15 +127,16 @@ export default function Battle() {
     <div className="mx-auto min-h-dvh w-full max-w-md bg-background safe-top">
       <header className="border-b border-border px-5 py-3 flex items-center justify-between">
         <Score label="You" score={myScore} highlight />
-        <div className="text-xs font-semibold text-muted-foreground">
-          Q{room.current_idx + 1}/{room.num_questions}
-        </div>
+        <div className="text-xs font-semibold text-muted-foreground">Q{room.current_idx + 1}/{room.num_questions}</div>
         <Score label="Opp" score={oppScore} />
       </header>
 
       <div className="p-5">
         {!question ? (
-          <Center><Loader2 className="h-6 w-6 animate-spin text-primary" /></Center>
+          <div className="text-center py-10 text-muted-foreground">
+            <Loader2 className="mx-auto h-6 w-6 animate-spin text-primary mb-3" />
+            <p className="text-sm">Loading question...</p>
+          </div>
         ) : (
           <>
             <h2 className="text-lg font-semibold leading-snug">{question.question}</h2>
@@ -171,11 +149,9 @@ export default function Battle() {
                     onClick={() => submit(i)}
                     disabled={iAnswered}
                     className={`w-full rounded-2xl border p-4 text-left transition-all ${
-                      isSelected
-                        ? "border-primary bg-primary/10"
-                        : iAnswered
-                        ? "border-border bg-muted/50 opacity-60"
-                        : "border-border bg-card hover:border-primary/40 active:scale-[0.99]"
+                      isSelected ? "border-primary bg-primary/10" :
+                      iAnswered ? "border-border bg-muted/50 opacity-60" :
+                      "border-border bg-card hover:border-primary/40"
                     }`}
                   >
                     <span className="mr-2 font-bold text-primary">{String.fromCharCode(65 + i)}.</span>

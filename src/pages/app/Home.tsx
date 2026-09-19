@@ -1,12 +1,11 @@
+import { HomeAdSlot } from "@/components/ads/AdSlot";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/useAuth";
+import { useStats } from "@/hooks/useStats";
+import { profileApi } from "@/integrations/api";
+import { ArrowRight, Brain, Flame, Trophy, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
-import { useStats } from "@/hooks/useStats";
-import { Brain, Flame, Trophy, ArrowRight, Zap } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { HomeAdSlot } from "@/components/ads/AdSlot";
 
 export default function Home() {
   const { user } = useAuth();
@@ -16,20 +15,15 @@ export default function Home() {
 
   useEffect(() => {
     if (!user) return;
-    supabase
-      .from("profiles")
-      .select("display_name, onboarded, ui_mode")
-      .eq("id", user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (!data) return;
-        if (!data.onboarded) {
-          navigate("/onboarding", { replace: true });
-          return;
-        }
-        if (data.ui_mode) document.documentElement.dataset.uiMode = data.ui_mode;
-        setName(data.display_name ?? "");
-      });
+    profileApi.get().then((data) => {
+      if (!data) return;
+      if (!data.onboarded) {
+        navigate("/onboarding", { replace: true });
+        return;
+      }
+      if (data.ui_mode) document.documentElement.dataset.uiMode = data.ui_mode;
+      setName(data.display_name ?? "");
+    }).catch(() => {});
   }, [user, navigate]);
 
   const xp = stats?.xp ?? 0;

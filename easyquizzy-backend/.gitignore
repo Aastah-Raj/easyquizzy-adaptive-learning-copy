@@ -3,3 +3,6 @@ venv/
 __pycache__/ 
 *.pyc 
 *.dump 
+easyquizzy.session.sql
+easyquizzy_backup.dump
+easyquizzy_backup2.dump

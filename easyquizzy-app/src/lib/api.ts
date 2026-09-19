@@ -1,11 +1,18 @@
 // Central API client for React Native app
-// Change BASE_URL to your production server when deploying
+// Change ENVIRONMENT below to switch between local testing and production
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-// export const BASE_URL = "http://localhost:8000"; 
-// export const BASE_URL = "http://192.168.1.9:8000";
-export const BASE_URL = "https://sauna-galley-supremacy.ngrok-free.dev";
+// ─── SWITCH THIS LINE TO CHANGE ENVIRONMENT ───────────────
+const ENVIRONMENT: "local" | "production" = "production";
+// ────────────────────────────────────────────────────────
+
+const URLS = {
+  local: "https://sauna-galley-supremacy.ngrok-free.dev",
+  production: "https://easyquizzy-backend.onrender.com",
+};
+
+export const BASE_URL = URLS[ENVIRONMENT];
 
 // ─── Token Management ─────────────────────────────────────
 export async function getToken(): Promise<string | null> {

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
-import { Loader2, Newspaper, CheckCircle2, XCircle, Sparkles, RefreshCw } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { gkApi } from "@/integrations/api";
+import { CheckCircle2, Loader2, Newspaper, Sparkles, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 type GKQuestion = {
@@ -31,52 +31,29 @@ export default function GK() {
   const [submitted, setSubmitted] = useState(false);
   const [result, setResult] = useState<{ score: number; total: number; xp_earned: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [ingesting, setIngesting] = useState(false);
 
   async function load() {
     setLoading(true);
     setSubmitted(false);
     setResult(null);
     setAnswers({});
-
-    const { data: sets } = await supabase
-      .from("daily_gk_sets")
-      .select("*")
-      .order("set_date", { ascending: false })
-      .limit(1);
-    const latest = sets?.[0] ?? null;
-
-    if (!latest) {
-      setSet(null);
-      setQuestions([]);
-      setLoading(false);
-      return;
-    }
-    setSet(latest as DailySet);
-
-    const { data: qs } = await supabase
-      .from("gk_questions")
-      .select("id, question, options, correct_index, explanation, category")
-      .in("id", latest.question_ids);
-    setQuestions(((qs ?? []) as any[]).map(q => ({ ...q, options: q.options as string[] })));
-
-    if (user) {
-      const { data: prev } = await supabase
-        .from("gk_attempts")
-        .select("score, total, answers")
-        .eq("user_id", user.id)
-        .eq("set_id", latest.id)
-        .maybeSingle();
-      if (prev) {
+    try {
+      const data = await gkApi.getToday();
+      setSet(data.set ?? null);
+      setQuestions(data.questions ?? []);
+      if (data.previous_attempt) {
         setSubmitted(true);
-        setResult({ score: prev.score, total: prev.total, xp_earned: 0 });
+        setResult({ score: data.previous_attempt.score, total: data.previous_attempt.total, xp_earned: 0 });
         const ansMap: Record<string, number> = {};
-        for (const a of (prev.answers as any[]) ?? []) ansMap[a.question_id] = a.selected_index;
+        for (const a of data.previous_attempt.answers ?? []) ansMap[a.question_id] = a.selected_index;
         setAnswers(ansMap);
       }
+    } catch {
+      setSet(null);
+      setQuestions([]);
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }
 
   useEffect(() => { load(); }, [user?.id]);
@@ -85,23 +62,17 @@ export default function GK() {
     if (!set || submitting) return;
     setSubmitting(true);
     const payload = Object.entries(answers).map(([question_id, selected_index]) => ({ question_id, selected_index }));
-    const { data, error } = await supabase.functions.invoke("gk-submit", {
-      body: { set_id: set.id, answers: payload },
-    });
-    setSubmitting(false);
-    if (error) { toast.error(error.message); return; }
-    setSubmitted(true);
-    setResult({ score: data.score, total: data.total, xp_earned: data.xp_earned });
-    toast.success(`+${data.xp_earned} XP`);
-  }
-
-  async function runIngest() {
-    setIngesting(true);
-    const { data, error } = await supabase.functions.invoke("gk-ingest", { body: {} });
-    setIngesting(false);
-    if (error) { toast.error(error.message); return; }
-    toast.success(`Ingested ${data?.questions ?? 0} questions`);
-    load();
+    try {
+      const data = await gkApi.submit(set.id, payload);
+      setSubmitted(true);
+      setResult({ score: data.score, total: data.total, xp_earned: data.xp_earned });
+      toast.success(`+${data.xp_earned} XP`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Submit failed";
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   if (loading) {
@@ -121,18 +92,12 @@ export default function GK() {
             {set ? new Date(set.set_date).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }) : "No quiz yet"}
           </p>
         </div>
-        {isAdmin && (
-          <Button size="sm" variant="outline" onClick={runIngest} disabled={ingesting}>
-            {ingesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            <span className="ml-1.5">Ingest</span>
-          </Button>
-        )}
       </header>
 
       {!set || questions.length === 0 ? (
         <div className="mt-6 rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
           <Newspaper className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
-          No GK quiz available yet. {isAdmin ? "Tap Ingest above to fetch today's news." : "Check back soon."}
+          No GK quiz available yet. Check back soon.
         </div>
       ) : (
         <>

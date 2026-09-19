@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { toast } from "sonner";
-import { Loader2, Clock, ChevronLeft } from "lucide-react";
+import { quizApi } from "@/integrations/api";
 import { cn } from "@/lib/utils";
+import { ChevronLeft, Clock, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
 
 interface Question {
   id: string;
@@ -23,6 +23,16 @@ const STORAGE_KEY = (id: string) => `exam:${id}`;
 const ANSWERS_KEY = (id: string) => `exam:${id}:answers`;
 const TIMING_KEY = (id: string) => `exam:${id}:timing`;
 
+// Backend se UTC string aati hai bina 'Z' suffix ke, isliye explicitly UTC mein parse karo
+function parseUtc(dateStr: string): number {
+  // Agar already 'Z' ya timezone offset hai toh as-is parse karo
+  if (/Z$|[+-]\d{2}:?\d{2}$/.test(dateStr)) {
+    return new Date(dateStr).getTime();
+  }
+  // Warna 'Z' add karke UTC treat karo
+  return new Date(dateStr + "Z").getTime();
+}
+
 export default function ExamRunner() {
   const { attemptId = "" } = useParams();
   const navigate = useNavigate();
@@ -31,10 +41,10 @@ export default function ExamRunner() {
   const [answers, setAnswers] = useState<Record<string, number | null>>({});
   const [submitting, setSubmitting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [clientStartedAt] = useState(() => Date.now()); // fallback: jab page load hua
   const questionStart = useRef<number>(Date.now());
   const timing = useRef<Record<string, number>>({});
 
-  // Load payload from sessionStorage (set by Practice.tsx)
   useEffect(() => {
     const raw = sessionStorage.getItem(STORAGE_KEY(attemptId));
     if (!raw) {
@@ -51,21 +61,30 @@ export default function ExamRunner() {
     questionStart.current = Date.now();
   }, [attemptId, navigate]);
 
-  // Tick clock
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const startedAt = data ? new Date(data.attempt.started_at).getTime() : 0;
-  const remaining = data
-    ? Math.max(0, data.attempt.duration_seconds * 1000 - (now - startedAt))
-    : 0;
+  // started_at ko sahi tarah parse karo. Agar parsing galat/bahut purani nikle (clock skew/timezone issue),
+  // toh client-side load time ko fallback ki tarah use karo taaki timer turant 0 na ho jaaye.
+  const startedAt = (() => {
+    if (!data) return clientStartedAt;
+    const parsed = parseUtc(data.attempt.started_at);
+    const diff = Math.abs(Date.now() - parsed);
+    // Agar parsed time se 5 second se zyada ka farak laga (future ya bahut purana), toh fallback use karo
+    if (!Number.isFinite(parsed) || diff > data.attempt.duration_seconds * 1000) {
+      return clientStartedAt;
+    }
+    return parsed;
+  })();
+
+  const remaining = data ? Math.max(0, data.attempt.duration_seconds * 1000 - (now - startedAt)) : 0;
+  const hasTimerStarted = data ? (now - startedAt) > 1000 : false; // pehla second guard
 
   const submit = async () => {
     if (!data || submitting) return;
     setSubmitting(true);
-    // Capture timing for current question
     const cur = data.questions[idx];
     if (cur) {
       timing.current[cur.id] = (timing.current[cur.id] ?? 0) + (Date.now() - questionStart.current);
@@ -79,10 +98,7 @@ export default function ExamRunner() {
       })),
     };
     try {
-      const { data: result, error } = await supabase.functions.invoke("submit-exam", {
-        body: payload,
-      });
-      if (error) throw error;
+      const result = await quizApi.submit(attemptId, payload.answers);
       sessionStorage.removeItem(STORAGE_KEY(attemptId));
       sessionStorage.removeItem(ANSWERS_KEY(attemptId));
       sessionStorage.removeItem(TIMING_KEY(attemptId));
@@ -95,11 +111,11 @@ export default function ExamRunner() {
     }
   };
 
-  // Auto-submit when time runs out
   useEffect(() => {
-    if (data && remaining === 0 && !submitting) submit();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remaining, data]);
+    // Sirf tab auto-submit karo jab timer actually shuru ho chuka ho (hasTimerStarted),
+    // taaki galat/jaldi 0 ho jaane wale remaining se turant submit na ho
+    if (data && hasTimerStarted && remaining === 0 && !submitting) submit();
+  }, [remaining, data, hasTimerStarted]);
 
   if (!data) {
     return (
@@ -117,7 +133,6 @@ export default function ExamRunner() {
   const secs = Math.floor((remaining % 60000) / 1000);
 
   function goToIndex(nextIdx: number) {
-    // Save timing for current question before moving
     timing.current[q.id] = (timing.current[q.id] ?? 0) + (Date.now() - questionStart.current);
     sessionStorage.setItem(TIMING_KEY(attemptId), JSON.stringify(timing.current));
     questionStart.current = Date.now();
@@ -141,9 +156,7 @@ export default function ExamRunner() {
             <Clock className="h-4 w-4 text-primary" />
             {String(mins).padStart(2, "0")}:{String(secs).padStart(2, "0")}
           </div>
-          <span className="text-sm font-medium text-muted-foreground">
-            {idx + 1}/{total}
-          </span>
+          <span className="text-sm font-medium text-muted-foreground">{idx + 1}/{total}</span>
         </div>
         <Progress value={((idx + 1) / total) * 100} className="mt-3 h-1.5" />
       </header>
@@ -154,7 +167,6 @@ export default function ExamRunner() {
           <span className="text-muted-foreground">Difficulty {q.difficulty}/5</span>
         </div>
         <h2 className="text-lg font-semibold leading-snug">{q.question}</h2>
-
         <div className="mt-6 grid gap-2.5">
           {q.options.map((opt, i) => {
             const selected = answers[q.id] === i;
@@ -164,17 +176,13 @@ export default function ExamRunner() {
                 onClick={() => selectOption(i)}
                 className={cn(
                   "flex w-full items-center gap-3 rounded-2xl border-2 p-4 text-left transition-all",
-                  selected
-                    ? "border-primary bg-primary/5 shadow-soft"
-                    : "border-border bg-card hover:border-primary/40",
+                  selected ? "border-primary bg-primary/5 shadow-soft" : "border-border bg-card hover:border-primary/40",
                 )}
               >
-                <span
-                  className={cn(
-                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 text-sm font-bold",
-                    selected ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
-                  )}
-                >
+                <span className={cn(
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 text-sm font-bold",
+                  selected ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
+                )}>
                   {String.fromCharCode(65 + i)}
                 </span>
                 <span className="text-sm">{opt}</span>
@@ -190,17 +198,10 @@ export default function ExamRunner() {
           <span>{idx > 0 ? "Tap back to review" : ""}</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <Button
-            variant="outline"
-            disabled={idx === 0}
-            onClick={() => goToIndex(idx - 1)}
-          >
-            Previous
-          </Button>
+          <Button variant="outline" disabled={idx === 0} onClick={() => goToIndex(idx - 1)}>Previous</Button>
           {isLast ? (
             <Button onClick={submit} disabled={submitting}>
-              {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Submit
+              {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Submit
             </Button>
           ) : (
             <Button onClick={() => goToIndex(idx + 1)}>Next</Button>

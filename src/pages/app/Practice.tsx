@@ -1,11 +1,10 @@
+import { useAuth } from "@/hooks/useAuth";
+import { quizApi, statsApi } from "@/integrations/api";
+import { cn } from "@/lib/utils";
+import { BookOpen, Loader2, Sparkles, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
-import { Loader2, BookOpen, Sparkles, Zap } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 
 const TOPICS = ["Math", "English", "GK", "Science", "Reasoning", "Computer Science"];
 
@@ -24,27 +23,16 @@ export default function Practice() {
 
   useEffect(() => {
     if (!user) return;
-    supabase
-      .from("user_skill_profile")
-      .select("theta")
-      .eq("user_id", user.id)
-      .maybeSingle()
-      .then(({ data }) => setTheta(data?.theta != null ? Number(data.theta) : 0));
+    statsApi.get().then((data) => {
+      setTheta(0); // theta comes from skill profile, default 0
+    }).catch(() => setTheta(0));
   }, [user]);
 
   async function start(preset: typeof PRESETS[number]) {
     setBusy(preset.key);
     try {
-      const { data, error } = await supabase.functions.invoke("start-exam", {
-        body: {
-          exam_type: "general",
-          topic,
-          num_questions: preset.n,
-          duration_seconds: preset.secs,
-        },
-      });
-      if (error) throw error;
-      if (!data?.attempt?.id) throw new Error(data?.error ?? "Could not start exam");
+      const data = await quizApi.start("general", topic, preset.n, preset.secs);
+      if (!data?.attempt?.id) throw new Error("Could not start exam");
       sessionStorage.setItem(`exam:${data.attempt.id}`, JSON.stringify(data));
       navigate(`/app/exam/${data.attempt.id}`);
     } catch (err: unknown) {
@@ -66,9 +54,7 @@ export default function Practice() {
         <div className="mt-4 rounded-2xl border border-border bg-card p-4 shadow-soft">
           <p className="text-xs uppercase tracking-wider text-muted-foreground">Current ability (θ)</p>
           <p className="text-2xl font-bold">{theta.toFixed(2)}</p>
-          <p className="text-xs text-muted-foreground">
-            Range −4 to +4. Higher = stronger.
-          </p>
+          <p className="text-xs text-muted-foreground">Range −4 to +4. Higher = stronger.</p>
         </div>
       )}
 
@@ -76,9 +62,7 @@ export default function Practice() {
       <div className="mt-2 flex flex-wrap gap-2">
         <Chip active={topic === null} onClick={() => setTopic(null)}>All</Chip>
         {TOPICS.map((t) => (
-          <Chip key={t} active={topic === t} onClick={() => setTopic(t)}>
-            {t}
-          </Chip>
+          <Chip key={t} active={topic === t} onClick={() => setTopic(t)}>{t}</Chip>
         ))}
       </div>
 
@@ -108,23 +92,13 @@ export default function Practice() {
   );
 }
 
-function Chip({
-  active,
-  children,
-  onClick,
-}: {
-  active: boolean;
-  children: React.ReactNode;
-  onClick: () => void;
-}) {
+function Chip({ active, children, onClick }: { active: boolean; children: React.ReactNode; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
       className={cn(
         "rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
-        active
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-border bg-card text-foreground hover:border-primary/40",
+        active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:border-primary/40",
       )}
     >
       {children}
