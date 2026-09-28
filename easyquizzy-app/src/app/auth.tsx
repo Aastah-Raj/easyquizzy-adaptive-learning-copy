@@ -58,22 +58,6 @@ export default function AuthScreen() {
     }
   };
 
-  const continueAsGuest = async () => {
-    setError("");
-    setBusy(true);
-    try {
-      const data = await authApi.guest();
-      await setToken(data.access_token);
-      await setUser(data.user);
-      router.replace("/(tabs)" as any);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Guest login failed";
-      setError(msg);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const signInWithGoogle = async () => {
     setError("");
     setBusy(true);
@@ -205,10 +189,6 @@ export default function AuthScreen() {
             <Text style={styles.googleBtnText}>Continue with Google</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.guestBtn} onPress={continueAsGuest} disabled={busy}>
-            <Text style={styles.guestText}>Continue as guest</Text>
-          </TouchableOpacity>
-
           <TouchableOpacity
             onPress={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); }}
             style={styles.switchBtn}
@@ -284,15 +264,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
   },
   googleBtnText: { color: "#1e293b", fontSize: 15, fontWeight: "700" },
-  guestBtn: {
-    borderWidth: 1.5,
-    borderColor: "#e2e8f0",
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: "center",
-    marginTop: 10,
-  },
-  guestText: { color: "#64748b", fontSize: 15, fontWeight: "600" },
   switchBtn: { marginTop: 16, alignItems: "center" },
   switchText: { color: "#6366f1", fontSize: 14, fontWeight: "500" },
 });

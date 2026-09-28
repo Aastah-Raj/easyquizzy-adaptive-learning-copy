@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Flame, LogOut, ShieldCheck, Trophy, Zap } from 'lucide-react-native';
+import { Crown, Flame, LogOut, Trophy, Zap } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../../hooks/useAuth';
@@ -7,7 +7,7 @@ import { profileApi, statsApi } from '../../lib/api';
 
 export default function Profile() {
   const router = useRouter();
-  const { user, isAdmin, signOut } = useAuth();
+  const { user, signOut } = useAuth();
   const [stats, setStats] = useState<any>(null);
   const [badges, setBadges] = useState<any[]>([]);
   const [name, setName] = useState('');
@@ -41,12 +41,6 @@ export default function Profile() {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Profile</Text>
         <Text style={styles.email}>{user?.email ?? 'Guest'}</Text>
-        {isAdmin && (
-          <View style={styles.roleBadge}>
-            <ShieldCheck size={13} color="#6366f1" />
-            <Text style={styles.roleBadgeText}>admin</Text>
-          </View>
-        )}
 
         <View style={styles.statsRow}>
           <StatCard icon={<Zap size={20} color="#6366f1" />} label="XP" value={stats?.xp ?? 0} />
@@ -84,26 +78,10 @@ export default function Profile() {
           </TouchableOpacity>
         </View>
 
-        {/* Admin Panel */}
-        {isAdmin && (
-          <>
-            <Text style={styles.sectionTitle}>Admin Panel</Text>
-            <View style={styles.card}>
-              <TouchableOpacity style={styles.adminLink} onPress={() => router.push('/admin' as any)}>
-                <Text style={styles.adminLinkText}>AI Question Generation</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.adminLink} onPress={() => router.push('/admin' as any)}>
-                <Text style={styles.adminLinkText}>Cohort Dashboard</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.adminLink} onPress={() => router.push('/admin' as any)}>
-                <Text style={styles.adminLinkText}>Billing Plans</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.adminLink, { borderBottomWidth: 0 }]} onPress={() => router.push('/admin' as any)}>
-                <Text style={styles.adminLinkText}>Recommendations</Text>
-              </TouchableOpacity>
-            </View>
-          </>
-        )}
+        <TouchableOpacity style={styles.upgradeBtn} onPress={() => router.push('/pricing' as any)}>
+          <Crown size={18} color="#fff" />
+          <Text style={styles.upgradeBtnText}>Upgrade</Text>
+        </TouchableOpacity>
 
         <TouchableOpacity style={styles.signOutBtn} onPress={handleSignOut}>
           <LogOut size={18} color="#ef4444" />
@@ -129,8 +107,6 @@ const styles = StyleSheet.create({
   content: { padding: 20, paddingBottom: 40 },
   title: { fontSize: 24, fontWeight: '800', color: '#1e293b', marginBottom: 4 },
   email: { fontSize: 14, color: '#64748b', marginBottom: 8 },
-  roleBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', backgroundColor: '#eef2ff', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginBottom: 16 },
-  roleBadgeText: { fontSize: 11, fontWeight: '700', color: '#6366f1' },
   statsRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
   statCard: { flex: 1, backgroundColor: '#fff', borderRadius: 16, padding: 14, alignItems: 'center', gap: 4, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   statValue: { fontSize: 20, fontWeight: '800', color: '#1e293b' },
@@ -147,8 +123,8 @@ const styles = StyleSheet.create({
   saveBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
   saveBtnDisabled: { backgroundColor: '#c7d2fe' },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  adminLink: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  adminLinkText: { fontSize: 14, fontWeight: '600', color: '#1e293b' },
+  upgradeBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 14, marginBottom: 12 },
+  upgradeBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   signOutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1.5, borderColor: '#fee2e2', borderRadius: 14, paddingVertical: 14, backgroundColor: '#fff' },
   signOutText: { color: '#ef4444', fontWeight: '700', fontSize: 15 },
 });

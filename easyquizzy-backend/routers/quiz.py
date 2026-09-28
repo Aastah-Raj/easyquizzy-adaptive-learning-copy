@@ -3,7 +3,9 @@ from pydantic import BaseModel
 from typing import List, Optional
 from database import get_db
 from routers.auth import verify_token
+from admin_api_client import fetch_questions, normalize_question
 import uuid
+import json
 from datetime import datetime
 import math
 
@@ -37,49 +39,49 @@ def update_theta(theta, a, b, c, correct):
     p = p3pl(theta, a, b, c)
     return theta + 0.3 * (int(correct) - p)
 
+# ─── Helper: make sure the snapshot column exists ─────────
+# We save the exact questions (with correct answers) we showed the student
+# at /start into this JSONB column, so /submit can score WITHOUT calling
+# the Admin Console again — faster, and still works if that service is
+# briefly unreachable at submit time.
+def ensure_snapshot_column(cur):
+    cur.execute("ALTER TABLE public.exam_attempts ADD COLUMN IF NOT EXISTS questions_snapshot JSONB")
+
 # ─── Start Exam ───────────────────────────────────────────
 @router.post("/start")
 def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
+    ensure_snapshot_column(cur)
 
-    # Get user theta
+    # User's skill profile is still ours — Admin Console knows nothing about this user.
     cur.execute("SELECT theta FROM public.user_skill_profile WHERE user_id = %s LIMIT 1", (user["sub"],))
     theta_row = cur.fetchone()
     theta = float(theta_row[0]) if theta_row else 0.0
 
-    # Select questions based on topic
-    if body.topic:
-        cur.execute("""
-            SELECT id, topic, difficulty, question, options, irt_a, irt_b, irt_c
-            FROM public.question_bank
-            WHERE approved = true AND topic ILIKE %s
-            ORDER BY RANDOM()
-            LIMIT %s
-        """, (body.topic, body.num_questions))
-    else:
-        cur.execute("""
-            SELECT id, topic, difficulty, question, options, irt_a, irt_b, irt_c
-            FROM public.question_bank
-            WHERE approved = true
-            ORDER BY RANDOM()
-            LIMIT %s
-        """, (body.num_questions,))
-
-    questions = cur.fetchall()
-
-    if not questions:
+    # Questions now come from the Admin Console's public API — our local
+    # question_bank table stopped being filled once the old local admin
+    # panel was removed.
+    try:
+        raw_questions = fetch_questions(topic=body.topic, limit=body.num_questions)
+    except Exception as e:
         cur.close()
-        raise HTTPException(status_code=404, detail="No questions found. Please add questions first using Admin > Generate.")
+        raise HTTPException(status_code=502, detail=f"Could not fetch questions from admin service: {e}")
 
-    # Create exam attempt with correct status
+    if not raw_questions:
+        cur.close()
+        raise HTTPException(status_code=404, detail="No questions found. Please add approved questions in the Admin Console first.")
+
+    questions = [normalize_question(q) for q in raw_questions]
+
     attempt_id = str(uuid.uuid4())
     started_at = datetime.utcnow()
 
     cur.execute("""
         INSERT INTO public.exam_attempts
-        (id, user_id, exam_type, topic, num_questions, duration_seconds, status, started_at)
-        VALUES (%s, %s, %s, %s, %s, %s, 'in_progress', %s)
-    """, (attempt_id, user["sub"], body.exam_type, body.topic, body.num_questions, body.duration_seconds, started_at))
+        (id, user_id, exam_type, topic, num_questions, duration_seconds, status, started_at, questions_snapshot)
+        VALUES (%s, %s, %s, %s, %s, %s, 'in_progress', %s, %s::jsonb)
+    """, (attempt_id, user["sub"], body.exam_type, body.topic, len(questions),
+          body.duration_seconds, started_at, json.dumps(questions)))
     db.commit()
     cur.close()
 
@@ -92,8 +94,8 @@ def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depend
         },
         "questions": [
             {
-                "id": q[0], "topic": q[1], "difficulty": q[2],
-                "question": q[3], "options": q[4]
+                "id": q["id"], "topic": body.topic, "difficulty": q["difficulty"],
+                "question": q["question"], "options": q["options"]
             }
             for q in questions
         ]
@@ -103,10 +105,11 @@ def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depend
 @router.post("/submit")
 def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
+    ensure_snapshot_column(cur)
 
-    # Verify attempt belongs to user
+    # Verify attempt belongs to user, and pull the snapshot we saved at /start
     cur.execute("""
-        SELECT id, started_at FROM public.exam_attempts
+        SELECT id, started_at, questions_snapshot FROM public.exam_attempts
         WHERE id = %s AND user_id = %s AND status = 'in_progress'
     """, (body.attempt_id, user["sub"]))
     attempt = cur.fetchone()
@@ -114,20 +117,15 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
         cur.close()
         raise HTTPException(status_code=404, detail="Attempt not found or already submitted")
 
-    # Get all questions — uuid[] cast zaroori hai warna "uuid = text" error aata hai
-    question_ids = [a.question_id for a in body.answers]
-    cur.execute("""
-        SELECT id, correct_index, topic, difficulty, irt_a, irt_b, irt_c, explanation
-        FROM public.question_bank WHERE id = ANY(%s::uuid[])
-    """, (question_ids,))
-    questions = {q[0]: q for q in cur.fetchall()}
+    snapshot = attempt[2] or []
+    # Same lookup shape the old local-DB query used to give us
+    questions = {q["id"]: q for q in snapshot}
 
     # Get user theta
     cur.execute("SELECT theta FROM public.user_skill_profile WHERE user_id = %s LIMIT 1", (user["sub"],))
     theta_row = cur.fetchone()
     theta = float(theta_row[0]) if theta_row else 0.0
 
-    # Score answers
     score = 0
     total = len(body.answers)
     topic_stats = {}
@@ -139,53 +137,48 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
         if not q:
             continue
 
-        q_id, correct_index, topic, difficulty, irt_a, irt_b, irt_c, explanation = q
+        correct_index = q["correct_index"]
+        difficulty = q["difficulty"]
         is_correct = ans.selected_index == correct_index
         if is_correct:
             score += 1
 
-        # Update theta with IRT
-        a = float(irt_a) if irt_a else 1.0
-        b = float(irt_b) if irt_b else 0.0
-        c = float(irt_c) if irt_c else 0.25
+        # Admin Console's public API doesn't expose IRT parameters (a/b/c)
+        # yet, so we fall back to neutral defaults — same as before when
+        # irt_a/b/c were NULL in the old local table.
+        a, b, c = 1.0, 0.0, 0.25
         theta = update_theta(theta, a, b, c, is_correct)
 
-        # Track topic stats
-        if topic not in topic_stats:
-            topic_stats[topic] = {"correct": 0, "total": 0}
-        topic_stats[topic]["total"] += 1
+        topic_key = q.get("topic") or (body.answers and "General") or "General"
+        if topic_key not in topic_stats:
+            topic_stats[topic_key] = {"correct": 0, "total": 0}
+        topic_stats[topic_key]["total"] += 1
         if is_correct:
-            topic_stats[topic]["correct"] += 1
+            topic_stats[topic_key]["correct"] += 1
 
         total_time += ans.time_ms
 
-        # Get question text and options for review
-        cur.execute("SELECT question, options FROM public.question_bank WHERE id = %s", (q_id,))
-        qdata = cur.fetchone()
-
         review.append({
-            "question_id": q_id,
-            "question": qdata[0] if qdata else "",
-            "options": qdata[1] if qdata else [],
+            "question_id": q["id"],
+            "question": q["question"],
+            "options": q["options"],
             "correct_index": correct_index,
             "selected_index": ans.selected_index,
             "is_correct": is_correct,
-            "explanation": explanation,
-            "topic": topic,
+            "explanation": q.get("explanation"),
+            "topic": topic_key,
             "difficulty": difficulty
         })
 
-        # Save response — include difficulty and user_id as required by table
         cur.execute("""
             INSERT INTO public.responses
             (id, attempt_id, question_id, selected_index, is_correct, time_ms, difficulty, user_id)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        """, (str(uuid.uuid4()), body.attempt_id, q_id, ans.selected_index, is_correct, ans.time_ms, difficulty, user["sub"]))
+        """, (str(uuid.uuid4()), body.attempt_id, q["id"], ans.selected_index, is_correct, ans.time_ms, difficulty, user["sub"]))
 
     accuracy = score / total if total > 0 else 0
     avg_time_ms = total_time // total if total > 0 else 0
 
-    # Update attempt — use 'submitted' status and 'submitted_at' column
     cur.execute("""
         UPDATE public.exam_attempts
         SET status = 'submitted', score = %s, total = %s, accuracy = %s,
@@ -193,7 +186,6 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
         WHERE id = %s
     """, (score, total, accuracy, theta, avg_time_ms, body.attempt_id))
 
-    # Update user skill profile
     cur.execute("""
         INSERT INTO public.user_skill_profile (user_id, theta, attempts, accuracy)
         VALUES (%s, %s, 1, %s)
@@ -203,10 +195,8 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
             accuracy = (user_skill_profile.accuracy + %s) / 2
     """, (user["sub"], theta, accuracy, theta, accuracy))
 
-    # XP calculation
     xp_earned = score * 10 + (20 if accuracy >= 0.8 else 0)
 
-    # Update user stats
     cur.execute("""
         INSERT INTO public.user_stats (user_id, xp, level, current_streak, longest_streak, weekly_xp, league)
         VALUES (%s, %s, 1, 1, 1, %s, 'bronze')
@@ -219,20 +209,19 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
 
     db.commit()
 
-    # Get updated stats
     cur.execute("SELECT xp, level, current_streak FROM public.user_stats WHERE user_id = %s", (user["sub"],))
     updated_stats = cur.fetchone()
     cur.close()
 
     topic_breakdown = [
         {
-            "topic": topic,
+            "topic": topic_key,
             "correct": stats["correct"],
             "total": stats["total"],
             "accuracy": stats["correct"] / stats["total"] if stats["total"] > 0 else 0,
             "mastery_theta": None
         }
-        for topic, stats in topic_stats.items()
+        for topic_key, stats in topic_stats.items()
     ]
 
     return {

@@ -171,43 +171,7 @@ export const battleApi = {
     }),
 };
 
-// ─── Admin APIs ───────────────────────────────────────────
-export const adminApi = {
-  generateQuestions: (params: any) =>
-    apiFetch("/admin/generate-questions", { method: "POST", body: JSON.stringify(params) }),
-
-  getJobs: () => apiFetch("/admin/generation-jobs"),
-
-  generateGk: (count: number = 5) =>
-    apiFetch("/admin/generate-gk", { method: "POST", body: JSON.stringify({ count }) }),
-
-  getAdsSettings: () => apiFetch("/admin/ads-settings"),
-
-  updateAdsSettings: (tier: string, ads_enabled: boolean, affiliates_enabled: boolean) =>
-    apiFetch("/admin/ads-settings", {
-      method: "PUT",
-      body: JSON.stringify({ tier, ads_enabled, affiliates_enabled }),
-    }),
-
-  getBillingPlans: () => apiFetch("/admin/billing-plans"),
-  createBillingPlan: (plan: any) =>
-    apiFetch("/admin/billing-plans", { method: "POST", body: JSON.stringify(plan) }),
-  updateBillingPlan: (id: string, plan: any) =>
-    apiFetch(`/admin/billing-plans/${id}`, { method: "PUT", body: JSON.stringify(plan) }),
-  deleteBillingPlan: (id: string) =>
-    apiFetch(`/admin/billing-plans/${id}`, { method: "DELETE" }),
-
-  getAffiliateProducts: () => apiFetch("/admin/affiliate-products"),
-  createAffiliateProduct: (product: any) =>
-    apiFetch("/admin/affiliate-products", { method: "POST", body: JSON.stringify(product) }),
-  updateAffiliateProduct: (id: string, patch: any) =>
-    apiFetch(`/admin/affiliate-products/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
-  deleteAffiliateProduct: (id: string) =>
-    apiFetch(`/admin/affiliate-products/${id}`, { method: "DELETE" }),
-
-  getCohortMetrics: () => apiFetch("/admin/cohort-metrics"),
-  getKpi: () => apiFetch("/admin/kpi"),
-
-  getAiInsights: (messages: { role: string; content: string }[]) =>
-    apiFetch("/admin/ai-insights", { method: "POST", body: JSON.stringify({ messages }) }),
+// ─── Billing APIs (public) ─────────────────────────────────
+export const billingApi = {
+  getPlans: () => apiFetch("/billing/plans"),
 };

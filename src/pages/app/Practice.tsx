@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
-const TOPICS = ["Math", "English", "GK", "Science", "Reasoning", "Computer Science"];
+const TOPICS = ["Math", "English", "GK", "History", "Science", "Reasoning", "Computer Science"];
 
 const PRESETS = [
   { key: "quick", title: "Quick 10", desc: "10 questions · 5 min", icon: Zap, n: 10, secs: 300 },

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { profileApi } from '../lib/api';
 
-const EXAMS = ['UPSC', 'SSC', 'Banking', 'CAT', 'GRE', 'GMAT', 'JEE', 'NEET', 'Coding interviews', 'General GK'];
+const EXAMS = ['UPSC', 'SSC', 'Banking', 'CAT', 'GRE', 'GMAT', 'JEE', 'NEET', 'Coding interviews', 'GK'];
 const MODES = [
   { value: 'standard', title: 'Standard', desc: 'Clean, professional UI.' },
   { value: 'gamified', title: 'Gamified', desc: 'Streaks, XP, vivid colors.' },

@@ -3,9 +3,9 @@ from pydantic import BaseModel
 from typing import Optional
 from database import get_db
 from routers.auth import verify_token
+from admin_api_client import fetch_questions, normalize_question
 import uuid
 import json
-from datetime import datetime
 
 router = APIRouter(prefix="/battle", tags=["battle"])
 
@@ -24,10 +24,17 @@ class AnswerRequest(BaseModel):
     selected_index: int
     time_ms: int = 0
 
+# Same idea as quiz.py: save the exact question set (with correct answers)
+# we gave both players, so scoring during the match never has to call the
+# Admin Console again.
+def ensure_snapshot_column(cur):
+    cur.execute("ALTER TABLE public.match_rooms ADD COLUMN IF NOT EXISTS questions_snapshot JSONB")
+
 # ─── Create or Join Room ──────────────────────────────────
 @router.post("/join")
 def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
+    ensure_snapshot_column(cur)
 
     # Find waiting room with same settings
     cur.execute("""
@@ -41,14 +48,10 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
     if waiting:
         room_id = waiting[0]
 
-        # Get questions for the room
-        cur.execute("""
-            SELECT question_ids FROM public.match_rooms WHERE id = %s
-        """, (room_id,))
+        cur.execute("SELECT question_ids FROM public.match_rooms WHERE id = %s", (room_id,))
         q_row = cur.fetchone()
         question_ids = q_row[0] if q_row else []
 
-        # Join existing room
         cur.execute("""
             UPDATE public.match_rooms
             SET opponent_id = %s, status = 'active'
@@ -59,22 +62,28 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
 
         return {"room_id": room_id, "role": "opponent", "question_ids": question_ids}
 
-    # Create new room - get questions
-    cur.execute("""
-        SELECT id FROM public.question_bank
-        WHERE approved = true AND difficulty = %s
-        ORDER BY RANDOM() LIMIT %s
-    """, (body.difficulty, body.num_questions))
-    questions = cur.fetchall()
-    question_ids = [q[0] for q in questions]
+    # New room — questions now come from the Admin Console's public API,
+    # not our local question_bank table.
+    try:
+        raw_questions = fetch_questions(topic=body.topic, difficulty=body.difficulty, limit=body.num_questions)
+    except Exception as e:
+        cur.close()
+        raise HTTPException(status_code=502, detail=f"Could not fetch questions from admin service: {e}")
+
+    if not raw_questions:
+        cur.close()
+        raise HTTPException(status_code=404, detail="No questions available for this topic/difficulty yet.")
+
+    questions = [normalize_question(q) for q in raw_questions]
+    question_ids = [q["id"] for q in questions]
 
     room_id = str(uuid.uuid4())
     cur.execute("""
         INSERT INTO public.match_rooms
         (id, host_id, status, topic, difficulty, num_questions, question_ids,
-         host_score, opponent_score, host_answers, opponent_answers, current_idx)
-        VALUES (%s, %s, 'waiting', %s, %s, %s, %s::uuid[], 0, 0, '[]'::jsonb, '[]'::jsonb, 0)
-    """, (room_id, user["sub"], body.topic, body.difficulty, body.num_questions, question_ids))
+         host_score, opponent_score, host_answers, opponent_answers, current_idx, questions_snapshot)
+        VALUES (%s, %s, 'waiting', %s, %s, %s, %s::uuid[], 0, 0, '[]'::jsonb, '[]'::jsonb, 0, %s::jsonb)
+    """, (room_id, user["sub"], body.topic, body.difficulty, len(questions), question_ids, json.dumps(questions)))
     db.commit()
     cur.close()
 
@@ -84,22 +93,27 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
 @router.get("/{room_id}")
 def get_room(room_id: str, user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
+    ensure_snapshot_column(cur)
     cur.execute("SELECT * FROM public.match_rooms WHERE id = %s", (room_id,))
     row = cur.fetchone()
     if not row:
         cur.close()
         raise HTTPException(status_code=404, detail="Room not found")
 
+    # NOTE (unchanged from the original code): this relies on SELECT *
+    # returning columns in exactly this order. Since we just added
+    # questions_snapshot with ALTER TABLE, it lands as the LAST column —
+    # confirm this matches your actual table before relying on it further.
     cols = ["id", "status", "topic", "difficulty", "question_ids", "num_questions",
             "host_id", "opponent_id", "host_score", "opponent_score",
             "host_answers", "opponent_answers", "current_idx", "winner_id",
-            "created_at", "started_at", "finished_at", "updated_at"]
+            "created_at", "started_at", "finished_at", "updated_at", "questions_snapshot"]
     result = dict(zip(cols, row))
 
-    # Current question ka data attach karo (frontend ko alag se fetch nahi karna)
-    question_ids = result.get("question_ids") or []
+    snapshot = result.get("questions_snapshot") or []
+    questions_by_id = {q["id"]: q for q in snapshot}
 
-    # psycopg2 kabhi uuid[] ko string format mein return karta hai, list mein convert karo
+    question_ids = result.get("question_ids") or []
     if isinstance(question_ids, str):
         question_ids = question_ids.strip("{}").split(",") if question_ids.strip("{}") else []
 
@@ -107,14 +121,8 @@ def get_room(room_id: str, user=Depends(get_current_user), db=Depends(get_db)):
 
     if result["status"] == "active" and current_idx < len(question_ids):
         q_id = question_ids[current_idx]
-        cur.execute("""
-            SELECT id, question, options FROM public.question_bank WHERE id = %s
-        """, (q_id,))
-        q_row = cur.fetchone()
-        if q_row:
-            result["question"] = {"id": q_row[0], "question": q_row[1], "options": q_row[2]}
-        else:
-            result["question"] = None
+        q = questions_by_id.get(q_id)
+        result["question"] = {"id": q_id, "question": q["question"], "options": q["options"]} if q else None
     else:
         result["question"] = None
 
@@ -125,29 +133,29 @@ def get_room(room_id: str, user=Depends(get_current_user), db=Depends(get_db)):
 @router.post("/answer")
 def submit_answer(body: AnswerRequest, user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
+    ensure_snapshot_column(cur)
     cur.execute("""
         SELECT host_id, opponent_id, question_ids, host_answers, opponent_answers,
-               current_idx, host_score, opponent_score, num_questions
+               current_idx, host_score, opponent_score, num_questions, questions_snapshot
         FROM public.match_rooms WHERE id = %s AND status = 'active'
     """, (body.room_id,))
     room = cur.fetchone()
     if not room:
         raise HTTPException(status_code=404, detail="Room not found")
 
-    host_id, opp_id, question_ids, host_ans, opp_ans, cur_idx, host_score, opp_score, num_q = room
+    (host_id, opp_id, question_ids, host_ans, opp_ans, cur_idx,
+     host_score, opp_score, num_q, snapshot) = room
+
     is_host = user["sub"] == host_id
 
-    # psycopg2 kabhi uuid[] ko string format mein return karta hai, list mein convert karo
     if isinstance(question_ids, str):
         question_ids = question_ids.strip("{}").split(",") if question_ids.strip("{}") else []
 
-    # Check correct answer
+    questions_by_id = {q["id"]: q for q in (snapshot or [])}
     q_id = question_ids[body.question_idx]
-    cur.execute("SELECT correct_index FROM public.question_bank WHERE id = %s", (q_id,))
-    correct = cur.fetchone()
-    is_correct = correct and body.selected_index == correct[0]
+    q = questions_by_id.get(q_id)
+    is_correct = bool(q) and body.selected_index == q["correct_index"]
 
-    # Update answers
     new_ans = {"idx": body.question_idx, "selected": body.selected_index,
                "correct": bool(is_correct), "time_ms": body.time_ms}
 
@@ -166,7 +174,6 @@ def submit_answer(body: AnswerRequest, user=Depends(get_current_user), db=Depend
             UPDATE public.match_rooms SET opponent_answers = %s::jsonb, opponent_score = %s WHERE id = %s
         """, (json.dumps(opp_ans), opp_score, body.room_id))
 
-    # Check if both answered current question
     host_ans_now = host_ans if is_host else (host_ans or [])
     opp_ans_now = opp_ans if not is_host else (opp_ans or [])
     host_done = any(a.get("idx") == cur_idx for a in host_ans_now)
@@ -175,7 +182,6 @@ def submit_answer(body: AnswerRequest, user=Depends(get_current_user), db=Depend
     if host_done and opp_done:
         next_idx = cur_idx + 1
         if next_idx >= num_q:
-            # Game over
             winner_id = host_id if host_score > opp_score else (opp_id if opp_score > host_score else None)
             cur.execute("""
                 UPDATE public.match_rooms SET status = 'finished', winner_id = %s WHERE id = %s

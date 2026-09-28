@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { getToken, quizApi } from '../../lib/api';
 
-const TOPICS = ['Math', 'English', 'GK', 'Science', 'Reasoning', 'Computer Science'];
+const TOPICS = ['Math', 'English', 'GK', 'History', 'Science', 'Reasoning', 'Computer Science'];
 const PRESETS = [
   { key: 'quick', title: 'Quick 10', desc: '10 questions · 5 min', n: 10, secs: 300 },
   { key: 'adaptive', title: 'Adaptive 20', desc: '20 questions · 12 min', n: 20, secs: 720 },

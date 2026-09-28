@@ -78,21 +78,6 @@ export default function Auth() {
     }
   }
 
-  async function handleGuest() {
-    setBusy(true);
-    try {
-      const res = await authApi.guest();
-      saveAuthResponse(res);
-      toast.success("Signed in as guest");
-      // Full reload zaroori hai taaki AuthProvider naya guest token pick kare
-      window.location.href = "/app";
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Guest mode failed";
-      toast.error(msg);
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-6 py-8 safe-top">
       <Link to="/" className="mb-8 flex items-center gap-2">
@@ -162,9 +147,6 @@ export default function Auth() {
       <div className="grid gap-2">
         <Button variant="outline" size="lg" onClick={handleGoogle} disabled={busy}>
           Continue with Google
-        </Button>
-        <Button variant="ghost" size="lg" onClick={handleGuest} disabled={busy}>
-          Continue as guest
         </Button>
       </div>
 
