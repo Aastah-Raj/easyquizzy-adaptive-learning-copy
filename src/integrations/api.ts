@@ -201,7 +201,8 @@
 // Central API client — replaces Supabase calls
 // All requests go to our FastAPI backend at localhost:8000
 
-const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8090";
+// const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8090";
+const BASE_URL = process.env.EXPO_PUBLIC_API_URL || "https://easyquizzy-backend.onrender.com";
 
 // ─── Token Management ─────────────────────────────────────
 export function getToken(): string | null {

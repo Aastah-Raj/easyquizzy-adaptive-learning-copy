@@ -53,7 +53,7 @@ def fetch_questions(topic: str = None, difficulty: int = None, limit: int = 10):
         f"{ADMIN_API_BASE_URL}/api/public/v1/questions",
         headers={"X-API-Key": ADMIN_API_KEY},
         params=params,
-        timeout=10,
+        timeout=60,
     )
     resp.raise_for_status()
     return resp.json()["questions"]
@@ -71,7 +71,7 @@ def fetch_question_detail(question_id: str):
         f"{ADMIN_API_BASE_URL}/api/public/v1/questions/{question_id}",
         headers={"X-API-Key": ADMIN_API_KEY},
         params={"include_answers": "true"},
-        timeout=10,
+        timeout=60,
     )
     resp.raise_for_status()
     return resp.json()
