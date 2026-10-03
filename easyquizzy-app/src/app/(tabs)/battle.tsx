@@ -72,6 +72,12 @@ export default function Battle() {
           </TouchableOpacity>
         </View>
 
+        {busy && (
+          <Text style={styles.waitNote}>
+            Setting up your match... The first load can take 1-2 minutes. Please keep the app open.
+          </Text>
+        )}
+
         <Text style={styles.hint}>We'll match you with the next quizzer queueing for the same topic & difficulty.</Text>
       </View>
     </SafeAreaView>
@@ -95,5 +101,6 @@ const styles = StyleSheet.create({
   findBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 16, marginTop: 20, gap: 8 },
   findBtnDisabled: { backgroundColor: '#c7d2fe' },
   findBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+  waitNote: { textAlign: 'center', color: '#64748b', fontSize: 12, marginTop: 12 },
   hint: { textAlign: 'center', color: '#94a3b8', fontSize: 12, marginTop: 16 },
 });

@@ -3,19 +3,20 @@ from pydantic import BaseModel
 from typing import List
 from database import get_db
 from routers.auth import verify_token
-from admin_api_client import (
-    fetch_questions,
-    fetch_question_detail,
-    generate_gk_questions,
-    normalize_question,
-)
+from admin_api_client import fetch_questions, normalize_question, is_usable
+from progress import award_xp
 import uuid
 import json
+import random
 from datetime import date
 
 router = APIRouter(prefix="/gk", tags=["gk"])
 
 DAILY_SET_SIZE = 10
+
+# Daily GK = a mix from OUR OWN verified question bank in the Admin Console
+# (no AI generation here any more). 2 questions from each subject below = 10.
+GK_MIX = [("GK", 2), ("GEOGRAPHY", 2), ("HISTORY", 2), ("SCIENCE", 2), ("POLITY", 2)]
 
 
 def get_current_user(authorization: str = Header(...)):
@@ -87,39 +88,34 @@ def _fetch_today_set(cur, today):
 def _collect_questions_for_today():
     """
     Returns up to DAILY_SET_SIZE raw questions (each with options carrying
-    is_correct):
-      1) ask the Admin Console to generate FRESH questions for today
-      2) if we're still short, top up from the existing approved GK pool
+    is_correct and the explanation), taken from the approved question bank:
+    GK_MIX gives a spread of subjects, and the seed (today's date) keeps the
+    pick stable for the day. If a subject has too few questions, the rest is
+    topped up from any subject. No duplicates inside the set.
     """
-    raw_questions = []
-
+    seed = date.today().isoformat()
+    picked, seen = [], set()
     try:
-        gen = generate_gk_questions(count=DAILY_SET_SIZE)
-        for qid in gen.get("question_ids", []):
-            try:
-                raw_questions.append(fetch_question_detail(qid))
-            except Exception as e:
-                print(f"[gk] could not load generated question {qid}: {e}")
+        for subject, n in GK_MIX:
+            for q in fetch_questions(subject=subject, limit=n, seed=seed):
+                if q["id"] not in seen:
+                    picked.append(q)
+                    seen.add(q["id"])
+
+        if len(picked) < DAILY_SET_SIZE:
+            for q in fetch_questions(limit=DAILY_SET_SIZE * 3, seed=seed):
+                if q["id"] not in seen and len(picked) < DAILY_SET_SIZE:
+                    picked.append(q)
+                    seen.add(q["id"])
     except Exception as e:
-        print(f"[gk] fresh generation failed, falling back to pool: {e}")
+        print(f"[gk] admin service not reachable: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="Questions service is waking up. Please try again in a minute.",
+        )
 
-    if len(raw_questions) < DAILY_SET_SIZE:
-        try:
-            pool = fetch_questions(topic="GK", limit=DAILY_SET_SIZE)
-        except Exception as e:
-            if not raw_questions:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Could not fetch GK questions from admin service: {e}",
-                )
-            pool = []
-        seen = {q["id"] for q in raw_questions}
-        for q in pool:
-            if q["id"] not in seen and len(raw_questions) < DAILY_SET_SIZE:
-                raw_questions.append(q)
-                seen.add(q["id"])
-
-    return raw_questions
+    random.Random(seed).shuffle(picked)   # same order for everyone today
+    return picked[:DAILY_SET_SIZE]
 
 
 # ─── Get / Build Today's GK Set ───────────────────────────
@@ -150,30 +146,26 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
                 return {"set": None, "questions": [], "previous_attempt": None}
 
             new_question_ids = []
+            used_subjects = []
             for q in raw_questions:
                 norm = normalize_question(q)
 
-                # Pool questions come from the LIST call, which has no
-                # explanation — pick it up from the detail call.
-                if not norm.get("explanation"):
-                    try:
-                        detail = fetch_question_detail(q["id"])
-                        norm["explanation"] = detail.get("explanation")
-                    except Exception as e:
-                        print(f"[gk] no explanation for {q['id']}: {e}")
-
-                # Skip anything unusable (no correct answer or too few options)
-                if norm["correct_index"] is None or len(norm["options"]) < 2:
+                # Skip anything unusable (no / several correct answers, too few options)
+                if not is_usable(norm):
                     print(f"[gk] SKIPPED id={q.get('id')} qtype={q.get('qtype')} "
                           f"correct_index={norm['correct_index']}")
                     continue
+
+                subject_name = norm.get("subject") or "GK"
+                if subject_name not in used_subjects:
+                    used_subjects.append(subject_name)
 
                 q_id = str(uuid.uuid4())
                 cur.execute("""
                     INSERT INTO public.gk_questions (id, question, options, correct_index, explanation, category)
                     VALUES (%s, %s, %s::jsonb, %s, %s, %s)
                 """, (q_id, norm["question"], json.dumps(norm["options"]),
-                      norm["correct_index"], norm["explanation"], "GK"))
+                      norm["correct_index"], norm["explanation"], subject_name))
                 new_question_ids.append(q_id)
 
             if not new_question_ids:
@@ -182,7 +174,7 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
 
             new_set_id = str(uuid.uuid4())
             qids_sql, qids_val = _list_param(cur, "daily_gk_sets", "question_ids", new_question_ids)
-            cats_sql, cats_val = _list_param(cur, "daily_gk_sets", "categories", ["GK"])
+            cats_sql, cats_val = _list_param(cur, "daily_gk_sets", "categories", used_subjects)
 
             cur.execute(f"""
                 INSERT INTO public.daily_gk_sets (id, set_date, question_ids, brief, categories)
@@ -190,7 +182,7 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
             """, (new_set_id, today, qids_val, None, cats_val))
             db.commit()
 
-            set_row = (new_set_id, today, new_question_ids, None, ["GK"])
+            set_row = (new_set_id, today, new_question_ids, None, used_subjects)
 
         set_id, set_date, question_ids_raw, brief, categories_raw = set_row
 
@@ -283,12 +275,92 @@ def submit_gk(body: GKSubmitRequest, user=Depends(get_current_user), db=Depends(
         VALUES (%s, %s, %s, %s, %s, %s::jsonb)
     """, (str(uuid.uuid4()), user["sub"], body.set_id, score, total, json.dumps(answers_data)))
 
-    cur.execute("""
-        UPDATE public.user_stats SET xp = xp + %s, weekly_xp = weekly_xp + %s
-        WHERE user_id = %s
-    """, (xp_earned, xp_earned, user["sub"]))
+    # XP + streak + level + league in one place (progress.py)
+    stats = award_xp(cur, user["sub"], xp_earned)
 
     db.commit()
     cur.close()
 
-    return {"score": score, "total": total, "xp_earned": xp_earned}
+    return {"score": score, "total": total, "xp_earned": xp_earned, "stats": stats}
+
+
+# ─── History: list of this user's past Daily GK sets ──────────────────────
+@router.get("/history")
+def gk_history(limit: int = 30, user=Depends(get_current_user), db=Depends(get_db)):
+    limit = max(1, min(limit, 100))
+    cur = db.cursor()
+    try:
+        cur.execute("""
+            SELECT a.set_id, d.set_date, a.score, a.total, a.completed_at
+            FROM public.gk_attempts a
+            LEFT JOIN public.daily_gk_sets d ON d.id = a.set_id
+            WHERE a.user_id = %s
+            ORDER BY a.completed_at DESC NULLS LAST
+            LIMIT %s
+        """, (user["sub"], limit))
+        rows = cur.fetchall()
+    finally:
+        cur.close()
+
+    return [
+        {
+            "set_id": str(r[0]),
+            "set_date": str(r[1]) if r[1] else None,
+            "score": r[2], "total": r[3],
+            "completed_at": r[4].isoformat() if r[4] else None,
+        }
+        for r in rows
+    ]
+
+
+# ─── History: one past Daily GK set with the user's answers ───────────────
+@router.get("/set/{set_id}")
+def gk_set_review(set_id: str, user=Depends(get_current_user), db=Depends(get_db)):
+    try:
+        uuid.UUID(set_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Set not found")
+
+    cur = db.cursor()
+    try:
+        cur.execute("""
+            SELECT score, total, answers, completed_at FROM public.gk_attempts
+            WHERE user_id = %s AND set_id = %s
+        """, (user["sub"], set_id))
+        attempt = cur.fetchone()
+        if not attempt:
+            raise HTTPException(status_code=404, detail="You have not played this set")
+
+        cur.execute("SELECT set_date, question_ids FROM public.daily_gk_sets WHERE id = %s", (set_id,))
+        set_row = cur.fetchone()
+        question_ids = _to_str_list(set_row[1]) if set_row else []
+
+        cur.execute("""
+            SELECT id, question, options, correct_index, explanation, category
+            FROM public.gk_questions WHERE id = ANY(%s::uuid[])
+        """, (question_ids,))
+        qrows = {str(r[0]): r for r in cur.fetchall()}
+    finally:
+        cur.close()
+
+    answers = {a["question_id"]: a for a in (attempt[2] or [])}
+    review = []
+    for qid in question_ids:
+        r = qrows.get(qid)
+        if not r:
+            continue
+        a = answers.get(qid)
+        review.append({
+            "question_id": qid, "question": r[1], "options": r[2],
+            "correct_index": r[3], "explanation": r[4], "category": r[5],
+            "selected_index": a["selected_index"] if a else None,
+            "is_correct": bool(a["is_correct"]) if a else False,
+        })
+
+    return {
+        "set_id": set_id,
+        "set_date": str(set_row[0]) if set_row else None,
+        "score": attempt[0], "total": attempt[1],
+        "completed_at": attempt[3].isoformat() if attempt[3] else None,
+        "review": review,
+    }

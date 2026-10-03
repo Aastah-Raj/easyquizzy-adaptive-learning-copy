@@ -18,4 +18,4 @@
 
 // Supabase replaced with custom backend
 // Use @/integrations/api instead
-export const supabase = {} as any;
+// export const supabase = {} as any;

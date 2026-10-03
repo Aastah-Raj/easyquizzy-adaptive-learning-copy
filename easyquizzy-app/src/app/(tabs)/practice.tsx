@@ -20,7 +20,6 @@ export default function Practice() {
     setBusy(preset.key);
     try {
       const token = await getToken();
-      console.log('TOKEN CHECK:', token);
       if (!token) {
         Alert.alert('Session expired', 'Please sign in again.');
         router.replace('/auth' as any);
@@ -28,7 +27,6 @@ export default function Practice() {
       }
       const data = await quizApi.start('general', topic, preset.n, preset.secs);
       if (!data?.attempt?.id) throw new Error('Could not start exam');
-      // router.push(`/exam/${data.attempt.id}?data=${encodeURIComponent(JSON.stringify(data))}` as any);
       router.replace(`/exam/${data.attempt.id}?data=${encodeURIComponent(JSON.stringify(data))}` as any);
     } catch (err: any) {
       Alert.alert('Error', err.message);
@@ -75,6 +73,12 @@ export default function Practice() {
             {busy === p.key && <Text style={styles.loading}>...</Text>}
           </TouchableOpacity>
         ))}
+
+        {busy !== null && (
+          <Text style={styles.waitNote}>
+            Loading questions... The first load can take 1-2 minutes. Please keep the app open.
+          </Text>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -98,4 +102,5 @@ const styles = StyleSheet.create({
   presetTitle: { fontSize: 15, fontWeight: '700', color: '#1e293b' },
   presetDesc: { fontSize: 12, color: '#64748b', marginTop: 2 },
   loading: { color: '#6366f1', fontWeight: '700' },
+  waitNote: { textAlign: 'center', color: '#64748b', fontSize: 12, marginTop: 8 },
 });

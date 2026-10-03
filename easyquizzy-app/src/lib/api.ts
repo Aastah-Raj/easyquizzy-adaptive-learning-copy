@@ -14,6 +14,13 @@ const URLS = {
 
 export const BASE_URL = URLS[ENVIRONMENT];
 
+// ─── Timeouts ─────────────────────────────────────────────
+// Render free plan services sleep when idle. A cold start takes up to ~2 min,
+// and the backend itself waits for the Admin Console to wake up, so calls that
+// fetch questions get a much longer timeout than normal calls.
+const DEFAULT_TIMEOUT_MS = 60_000;
+const SLOW_TIMEOUT_MS = 150_000;
+
 // ─── Token Management ─────────────────────────────────────
 export async function getToken(): Promise<string | null> {
   return await AsyncStorage.getItem("access_token");
@@ -38,7 +45,11 @@ export async function setUser(user: any) {
 }
 
 // ─── Base Fetch ───────────────────────────────────────────
-async function apiFetch(path: string, options: RequestInit = {}) {
+async function apiFetch(
+  path: string,
+  options: RequestInit = {},
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+) {
   const token = await getToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -47,13 +58,46 @@ async function apiFetch(path: string, options: RequestInit = {}) {
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
-  const data = await res.json();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  if (!res.ok) {
-    throw new Error(data.detail || "Request failed");
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE_URL}${path}`, {
+        ...options,
+        headers,
+        signal: controller.signal,
+      });
+    } catch (e: any) {
+      if (e?.name === "AbortError") {
+        throw new Error("Server is taking too long to respond. Please try again in a minute.");
+      }
+      throw new Error("Network error. Please check your internet connection and try again.");
+    }
+
+    // Read as text first: Render's 502/503 pages are HTML, not JSON,
+    // so calling res.json() directly would crash with a JSON parse error.
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+
+    if (!res.ok) {
+      const detail = data && typeof data.detail === "string" ? data.detail : null;
+      if (detail) throw new Error(detail);
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        throw new Error("Server is waking up. Please try again in a minute.");
+      }
+      throw new Error(`Request failed (${res.status})`);
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 
 // ─── Auth APIs ────────────────────────────────────────────
@@ -130,11 +174,16 @@ export const statsApi = {
 
 // ─── Quiz APIs ────────────────────────────────────────────
 export const quizApi = {
+  // Fetches questions from the Admin Console (may wait for it to wake up)
   start: (exam_type: string, topic: string | null, num_questions: number, duration_seconds: number) =>
-    apiFetch("/quiz/start", {
-      method: "POST",
-      body: JSON.stringify({ exam_type, topic, num_questions, duration_seconds }),
-    }),
+    apiFetch(
+      "/quiz/start",
+      {
+        method: "POST",
+        body: JSON.stringify({ exam_type, topic, num_questions, duration_seconds }),
+      },
+      SLOW_TIMEOUT_MS
+    ),
 
   submit: (attempt_id: string, answers: any[]) =>
     apiFetch("/quiz/submit", {
@@ -145,7 +194,8 @@ export const quizApi = {
 
 // ─── GK APIs ─────────────────────────────────────────────
 export const gkApi = {
-  getToday: () => apiFetch("/gk/today"),
+  // Fetches today's questions from the Admin Console
+  getToday: () => apiFetch("/gk/today", {}, SLOW_TIMEOUT_MS),
 
   submit: (set_id: string, answers: { question_id: string; selected_index: number }[]) =>
     apiFetch("/gk/submit", {
@@ -156,11 +206,16 @@ export const gkApi = {
 
 // ─── Battle APIs ──────────────────────────────────────────
 export const battleApi = {
+  // Fetches questions from the Admin Console when a room is created
   join: (topic: string, difficulty: number, num_questions: number) =>
-    apiFetch("/battle/join", {
-      method: "POST",
-      body: JSON.stringify({ topic, difficulty, num_questions }),
-    }),
+    apiFetch(
+      "/battle/join",
+      {
+        method: "POST",
+        body: JSON.stringify({ topic, difficulty, num_questions }),
+      },
+      SLOW_TIMEOUT_MS
+    ),
 
   getRoom: (room_id: string) => apiFetch(`/battle/${room_id}`),
 
