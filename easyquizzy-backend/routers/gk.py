@@ -5,10 +5,10 @@ from database import get_db
 from routers.auth import verify_token
 from admin_api_client import fetch_questions, normalize_question, is_usable
 from progress import award_xp
+from timeutil import today_ist
 import uuid
 import json
 import random
-from datetime import date
 
 router = APIRouter(prefix="/gk", tags=["gk"])
 
@@ -37,7 +37,6 @@ class GKSubmitRequest(BaseModel):
 # ─── Helper: turn whatever the DB driver returned into a clean list of str ──
 # psycopg2 returns uuid[] / text[] columns as a raw string like
 # "{id1,id2,id3}" (not a Python list) unless the array type is registered.
-# Iterating that string would give single characters, so we parse it.
 def _to_str_list(value) -> list:
     if value is None:
         return []
@@ -56,8 +55,6 @@ def _to_str_list(value) -> list:
 
 
 # ─── Helper: adapt a Python list to whatever column type the table has ──
-# We don't hard-code whether daily_gk_sets.question_ids / categories are
-# uuid[], text[] or jsonb — we read the real column type and cast to match.
 def _list_param(cur, table: str, column: str, values: list):
     cur.execute("""
         SELECT udt_name FROM information_schema.columns
@@ -88,12 +85,10 @@ def _fetch_today_set(cur, today):
 def _collect_questions_for_today():
     """
     Returns up to DAILY_SET_SIZE raw questions (each with options carrying
-    is_correct and the explanation), taken from the approved question bank:
-    GK_MIX gives a spread of subjects, and the seed (today's date) keeps the
-    pick stable for the day. If a subject has too few questions, the rest is
-    topped up from any subject. No duplicates inside the set.
+    is_correct and the explanation), taken from the approved question bank.
+    The seed (today's date) keeps the pick stable for the day.
     """
-    seed = date.today().isoformat()
+    seed = today_ist().isoformat()
     picked, seen = [], set()
     try:
         for subject, n in GK_MIX:
@@ -119,28 +114,32 @@ def _collect_questions_for_today():
 
 
 # ─── Get / Build Today's GK Set ───────────────────────────
-# Today's set is built once (first visitor of the day) and cached in our
-# own gk_questions / daily_gk_sets tables so:
-#   1. Everyone sees the SAME set of questions today
-#   2. /gk/submit can score locally without calling the Admin Console
+# Today's set is built once (first visitor of the day) and cached in our own
+# gk_questions / daily_gk_sets tables, so everybody sees the SAME set today and
+# /gk/submit can score locally without calling the Admin Console.
+#
+# FIX: the slow call to the Admin Console (can take ~2 min when it is asleep) now happens
+# BEFORE the lock is taken. Before, the first visitor held the lock during that wait and every
+# other user was stuck behind it. The pick is seeded by today's date, so two people who both
+# fetch get the same questions, and the re-check under the lock makes sure only one set is saved.
 @router.get("/today")
 def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
-    today = date.today()
+    today = today_ist()
 
     try:
         set_row = _fetch_today_set(cur, today)
+        raw_questions = None
 
         if not set_row:
-            # Serialize the "first visitor builds today's set" step, so two
-            # people opening the page at the same moment don't trigger two
-            # rounds of AI generation. Lock is released on commit/rollback.
-            cur.execute("SELECT pg_advisory_xact_lock(hashtext('daily_gk_build'))")
-            set_row = _fetch_today_set(cur, today)  # someone may have built it while we waited
-
-        if not set_row:
+            db.commit()                                   # end the read transaction before the slow part
             raw_questions = _collect_questions_for_today()
 
+            # short lock: only the "check again + save" step
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('daily_gk_build'))")
+            set_row = _fetch_today_set(cur, today)        # someone may have built it while we fetched
+
+        if not set_row:
             if not raw_questions:
                 db.rollback()
                 return {"set": None, "questions": [], "previous_attempt": None}
@@ -202,9 +201,6 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
         """, (user["sub"], set_id))
         prev = cur.fetchone()
 
-    except HTTPException:
-        db.rollback()
-        raise
     except Exception:
         db.rollback()
         raise
@@ -215,6 +211,16 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
     order = {qid: i for i, qid in enumerate(question_ids)}
     questions = sorted(questions, key=lambda r: order.get(str(r[0]), 999))
 
+    # The correct answers + explanations are sent ONLY to a user who has already played this set.
+    reveal = prev is not None
+
+    def public_question(q):
+        item = {"id": str(q[0]), "question": q[1], "options": q[2], "category": q[5]}
+        if reveal:
+            item["correct_index"] = q[3]
+            item["explanation"] = q[4]
+        return item
+
     return {
         "set": {
             "id": str(set_id),
@@ -223,13 +229,7 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
             "brief": brief,
             "categories": categories,
         },
-        "questions": [
-            {
-                "id": str(q[0]), "question": q[1], "options": q[2],
-                "correct_index": q[3], "explanation": q[4], "category": q[5],
-            }
-            for q in questions
-        ],
+        "questions": [public_question(q) for q in questions],
         "previous_attempt": {
             "score": prev[0], "total": prev[1], "answers": prev[2],
         } if prev else None,
@@ -237,51 +237,101 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
 
 
 # ─── Submit GK ────────────────────────────────────────────
+# Scored against the questions OF THE SET (not against the list the client sends):
+#   * only TODAY's set can be played,
+#   * every question counts once (a repeated question_id is ignored after the first answer),
+#   * question ids that are not in the set are ignored,
+#   * total = number of questions in the set, so leaving questions out can not raise the score,
+#   * FIX: two parallel submits are serialised with a per-(user, set) advisory lock and an
+#     explicit "already played?" check. Before, this relied on ON CONFLICT (user_id, set_id),
+#     which only works if the gk_attempts table has a UNIQUE constraint on exactly those columns
+#     (if it does not, every submit fails with a 500). This version works either way.
+# The correct answers are sent back here (in "review"), AFTER the answers are locked in.
 @router.post("/submit")
 def submit_gk(body: GKSubmitRequest, user=Depends(get_current_user), db=Depends(get_db)):
+    try:
+        uuid.UUID(body.set_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Set not found")
+
     cur = db.cursor()
+    try:
+        cur.execute("SELECT set_date, question_ids FROM public.daily_gk_sets WHERE id = %s", (body.set_id,))
+        set_row = cur.fetchone()
+        if not set_row:
+            raise HTTPException(status_code=404, detail="Set not found")
+        if set_row[0] != today_ist():
+            raise HTTPException(status_code=400, detail="This quiz is closed. Play today's Daily GK.")
 
-    cur.execute("""
-        SELECT id FROM public.gk_attempts
-        WHERE user_id = %s AND set_id = %s
-    """, (user["sub"], body.set_id))
-    if cur.fetchone():
+        # one submit at a time per (user, set); the lock is released at commit / rollback
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"gk_submit:{user['sub']}:{body.set_id}",))
+        cur.execute("SELECT 1 FROM public.gk_attempts WHERE user_id = %s AND set_id = %s", (user["sub"], body.set_id))
+        if cur.fetchone():
+            raise HTTPException(status_code=400, detail="Already submitted today's GK")
+
+        question_ids = _to_str_list(set_row[1])
+        cur.execute("""
+            SELECT id, correct_index, explanation, options FROM public.gk_questions
+            WHERE id = ANY(%s::uuid[])
+        """, (question_ids,))
+        qmap = {str(r[0]): (r[1], r[2], r[3]) for r in cur.fetchall()}
+        if not qmap:
+            raise HTTPException(status_code=400, detail="This quiz has no questions")
+
+        chosen = {}
+        for a in body.answers:
+            if a.question_id in qmap and a.question_id not in chosen:
+                chosen[a.question_id] = a.selected_index
+
+        score = 0
+        answers_data = []
+        review = []
+        for qid in question_ids:
+            if qid not in qmap:
+                continue
+            correct_index, explanation, options = qmap[qid]
+            n_options = len(options) if isinstance(options, list) else 0
+            selected = chosen.get(qid)
+            if selected is not None and not (0 <= selected < n_options):
+                selected = None
+            is_correct = selected is not None and selected == correct_index
+            if is_correct:
+                score += 1
+            if selected is not None:
+                answers_data.append({"question_id": qid, "selected_index": selected, "is_correct": is_correct})
+            review.append({
+                "question_id": qid, "selected_index": selected, "is_correct": is_correct,
+                "correct_index": correct_index, "explanation": explanation,
+            })
+
+        total = len(qmap)
+        xp_earned = score * 5
+
+        cur.execute("""
+            INSERT INTO public.gk_attempts (id, user_id, set_id, score, total, answers)
+            VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+        """, (str(uuid.uuid4()), user["sub"], body.set_id, score, total, json.dumps(answers_data)))
+
+        # XP + streak + level + league + badges (progress.py / badges.py).
+        # The attempt row is inserted ABOVE, so the GK count for the badges already includes it.
+        stats = award_xp(cur, user["sub"], xp_earned)
+        new_badges = stats.get("new_badges", [])   # [{code, name, description, icon}, ...]
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
         cur.close()
-        raise HTTPException(status_code=400, detail="Already submitted today's GK")
 
-    question_ids = [a.question_id for a in body.answers]
-    cur.execute("""
-        SELECT id, correct_index FROM public.gk_questions WHERE id = ANY(%s::uuid[])
-    """, (question_ids,))
-    correct_map = {str(q[0]): q[1] for q in cur.fetchall()}
-
-    score = 0
-    answers_data = []
-    for ans in body.answers:
-        is_correct = ans.selected_index == correct_map.get(ans.question_id)
-        if is_correct:
-            score += 1
-        answers_data.append({
-            "question_id": ans.question_id,
-            "selected_index": ans.selected_index,
-            "is_correct": is_correct,
-        })
-
-    total = len(body.answers)
-    xp_earned = score * 5
-
-    cur.execute("""
-        INSERT INTO public.gk_attempts (id, user_id, set_id, score, total, answers)
-        VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-    """, (str(uuid.uuid4()), user["sub"], body.set_id, score, total, json.dumps(answers_data)))
-
-    # XP + streak + level + league in one place (progress.py)
-    stats = award_xp(cur, user["sub"], xp_earned)
-
-    db.commit()
-    cur.close()
-
-    return {"score": score, "total": total, "xp_earned": xp_earned, "stats": stats}
+    return {
+        "score": score,
+        "total": total,
+        "xp_earned": xp_earned,
+        "stats": stats,
+        "new_badges": new_badges,
+        "review": review,
+    }
 
 
 # ─── History: list of this user's past Daily GK sets ──────────────────────

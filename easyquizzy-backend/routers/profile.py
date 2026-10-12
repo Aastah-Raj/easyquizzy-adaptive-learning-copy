@@ -3,6 +3,10 @@ from pydantic import BaseModel
 from typing import List, Optional
 from database import get_db
 from routers.auth import verify_token
+from badges import safe_check_and_award_badges
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -64,9 +68,18 @@ def update_profile(body: UpdateProfileRequest, user=Depends(get_current_user), d
     return {"success": True}
 
 # ─── Get Badges ───────────────────────────────────────────
+# First gives any badge the user has earned but not received yet (this also covers tests
+# finished before badges existed), then returns all of the user's badges.
 @router.get("/badges")
 def get_badges(user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
+    try:
+        safe_check_and_award_badges(cur, user["sub"])
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("Badge award on profile load failed (ignored)", exc_info=True)
+
     cur.execute("""
         SELECT b.name, b.description, b.icon, ub.earned_at
         FROM public.user_badges ub

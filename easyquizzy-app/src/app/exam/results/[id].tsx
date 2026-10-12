@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, Trophy, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 interface Review {
   question_id: string;
@@ -15,12 +15,14 @@ interface Review {
   difficulty: number;
 }
 
+interface NewBadge { code: string; name: string; description?: string; icon?: string }
+
 interface ResultPayload {
   attempt: { id: string; score: number; total: number; accuracy: number; theta: number; avg_time_ms: number };
   review: Review[];
   topicBreakdown: { topic: string; correct: number; total: number; accuracy: number }[];
   skill: { theta: number };
-  gamification?: { xp_earned: number; new_badges: string[] };
+  gamification?: { xp_earned: number; new_badges: NewBadge[] };
 }
 
 export default function ExamResults() {
@@ -28,6 +30,7 @@ export default function ExamResults() {
   const { data: dataParam } = useLocalSearchParams<{ data: string }>();
   const [data, setData] = useState<ResultPayload | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [showBadges, setShowBadges] = useState(false); // NEW
 
   useEffect(() => {
     if (dataParam) {
@@ -47,6 +50,11 @@ export default function ExamResults() {
     }
   }, [dataParam]);
 
+  // NEW: open the "New badge!" popup when the result has new badges
+  useEffect(() => {
+    if (data?.gamification?.new_badges?.length) setShowBadges(true);
+  }, [data]);
+
   if (parseError) {
     return (
       <View style={styles.center}>
@@ -65,6 +73,25 @@ export default function ExamResults() {
 
   return (
     <SafeAreaView style={styles.container}>
+      {/* NEW: New badge popup */}
+      <Modal visible={showBadges} transparent animationType="fade" onRequestClose={() => setShowBadges(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>New badge!</Text>
+            {(gamification?.new_badges ?? []).map(b => (
+              <View key={b.code} style={styles.modalBadgeRow}>
+                <Text style={styles.modalEmoji}>{b.icon ?? '🏅'}</Text>
+                <Text style={styles.modalBadge}>{b.name}</Text>
+                {!!b.description && <Text style={styles.modalDesc}>{b.description}</Text>}
+              </View>
+            ))}
+            <TouchableOpacity style={styles.modalBtn} onPress={() => setShowBadges(false)}>
+              <Text style={styles.modalBtnText}>Awesome!</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <ScrollView contentContainerStyle={styles.content}>
         {/* Hero */}
         <View style={styles.hero}>
@@ -189,4 +216,15 @@ const styles = StyleSheet.create({
   practiceBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   homeBtn: { borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginHorizontal: 20, marginTop: 10, backgroundColor: '#fff' },
   homeBtnText: { color: '#475569', fontWeight: '600', fontSize: 15 },
+
+  // NEW: badge popup styles
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 24 },
+  modalCard: { backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', width: '100%', maxWidth: 340 },
+  modalEmoji: { fontSize: 44 },
+  modalBadgeRow: { alignItems: 'center', marginTop: 14 },
+  modalDesc: { fontSize: 12, color: '#64748b', marginTop: 2, textAlign: 'center' },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: '#1e293b', marginTop: 8 },
+  modalBadge: { fontSize: 16, fontWeight: '700', color: '#6366f1', marginTop: 8 },
+  modalBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 32, marginTop: 20 },
+  modalBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 });

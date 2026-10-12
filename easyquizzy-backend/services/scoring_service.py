@@ -1,6 +1,8 @@
 import math
 from typing import List, Dict, Optional
 
+from timeutil import today_ist
+
 # ─── IRT 3PL Model ────────────────────────────────────────
 def p3pl(theta: float, a: float, b: float, c: float) -> float:
     """
@@ -191,18 +193,20 @@ def update_streak(last_active_date, current_streak: int, longest_streak: int) ->
     """
     Update streak based on last active date.
     Returns new streak values.
+    CHANGED: "today" is the Indian day (timeutil.today_ist), not the server's clock.
     """
-    from datetime import date, timedelta
+    from datetime import date
 
-    today = date.today()
+    today = today_ist()
 
     if last_active_date is None:
         return {"current_streak": 1, "longest_streak": max(1, longest_streak)}
 
-    last = last_active_date if isinstance(last_active_date, date) else last_active_date.date()
+    last = last_active_date if isinstance(last_active_date, date) and not hasattr(last_active_date, "hour") \
+        else last_active_date.date()
     diff = (today - last).days
 
-    if diff == 0:
+    if diff <= 0:
         # Already active today
         return {"current_streak": current_streak, "longest_streak": longest_streak}
     elif diff == 1:

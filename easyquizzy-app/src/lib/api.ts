@@ -1,14 +1,18 @@
 // Central API client for React Native app
 // Change ENVIRONMENT below to switch between local testing and production
+//
+// CHANGES in this version (everything else is exactly as before):
+//   * ENVIRONMENT = "local", URLS.local = http://localhost:8091
+//   * battleApi.cancel (new), old commented-out code removed
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // ─── SWITCH THIS LINE TO CHANGE ENVIRONMENT ───────────────
-const ENVIRONMENT: "local" | "production" = "production";
+const ENVIRONMENT: "local" | "production" = "local";
 // ────────────────────────────────────────────────────────
 
 const URLS = {
-  local: "https://sauna-galley-supremacy.ngrok-free.dev",
+  local: "http://localhost:8091",
   production: "https://easyquizzy-backend.onrender.com",
 };
 
@@ -173,14 +177,34 @@ export const statsApi = {
 };
 
 // ─── Quiz APIs ────────────────────────────────────────────
+export type QuizStartFilters = {
+  subject?: string | null;   // subject code from the catalog, e.g. "HISTORY"
+  grade?: string | null;     // class code, e.g. "G7"
+  chapter?: string | null;   // chapter code, e.g. "RIVERS"
+};
+
 export const quizApi = {
   // Fetches questions from the Admin Console (may wait for it to wake up)
-  start: (exam_type: string, topic: string | null, num_questions: number, duration_seconds: number) =>
+  start: (
+    exam_type: string,
+    topic: string | null,
+    num_questions: number,
+    duration_seconds: number,
+    filters: QuizStartFilters = {}
+  ) =>
     apiFetch(
       "/quiz/start",
       {
         method: "POST",
-        body: JSON.stringify({ exam_type, topic, num_questions, duration_seconds }),
+        body: JSON.stringify({
+          exam_type,
+          topic,
+          num_questions,
+          duration_seconds,
+          subject: filters.subject ?? null,
+          grade: filters.grade ?? null,
+          chapter: filters.chapter ?? null,
+        }),
       },
       SLOW_TIMEOUT_MS
     ),
@@ -190,6 +214,15 @@ export const quizApi = {
       method: "POST",
       body: JSON.stringify({ attempt_id, answers }),
     }),
+
+  // Subjects / classes / chapters that really have questions (draws the filter chips)
+  catalog: () => apiFetch("/quiz/catalog", {}, SLOW_TIMEOUT_MS),
+
+  // This user's finished tests, newest first
+  history: (limit = 50, offset = 0) => apiFetch(`/quiz/history?limit=${limit}&offset=${offset}`),
+
+  // One finished test, question by question (with the user's answers)
+  attempt: (attempt_id: string) => apiFetch(`/quiz/attempt/${attempt_id}`),
 };
 
 // ─── GK APIs ─────────────────────────────────────────────
@@ -202,6 +235,12 @@ export const gkApi = {
       method: "POST",
       body: JSON.stringify({ set_id, answers }),
     }),
+
+  // Past Daily GK sets this user played
+  history: () => apiFetch("/gk/history"),
+
+  // One past Daily GK set with the user's answers
+  set: (set_id: string) => apiFetch(`/gk/set/${set_id}`),
 };
 
 // ─── Battle APIs ──────────────────────────────────────────
@@ -224,6 +263,10 @@ export const battleApi = {
       method: "POST",
       body: JSON.stringify({ room_id, question_idx, selected_index, time_ms }),
     }),
+
+  // Host leaves while still waiting for an opponent
+  cancel: (room_id: string) =>
+    apiFetch("/battle/cancel", { method: "POST", body: JSON.stringify({ room_id }) }),
 };
 
 // ─── Billing APIs (public) ─────────────────────────────────

@@ -5,14 +5,19 @@ import { CheckCircle2, Loader2, Newspaper, Sparkles, XCircle } from "lucide-reac
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+// correct_index / explanation are NOT sent before you submit (so nobody can read the answers from
+// the network tab). They arrive in the submit response (or with the questions if you already played).
 type GKQuestion = {
   id: string;
   question: string;
   options: string[];
-  correct_index: number;
-  explanation: string;
+  correct_index?: number;
+  explanation?: string | null;
   category: string;
 };
+
+type ReviewItem = { question_id: string; correct_index: number; explanation: string | null };
+type NewBadge = { code: string; name: string; description?: string; icon?: string };
 
 type DailySet = {
   id: string;
@@ -66,7 +71,14 @@ export default function GK() {
       const data = await gkApi.submit(set.id, payload);
       setSubmitted(true);
       setResult({ score: data.score, total: data.total, xp_earned: data.xp_earned });
+
+      // the server sends the correct answers + explanations here, after the answers are locked in
+      const rv: Record<string, ReviewItem> = {};
+      for (const r of (data.review ?? []) as ReviewItem[]) rv[r.question_id] = r;
+      setQuestions(qs => qs.map(q => (rv[q.id] ? { ...q, correct_index: rv[q.id].correct_index, explanation: rv[q.id].explanation } : q)));
+
       toast.success(`+${data.xp_earned} XP`);
+      ((data.new_badges ?? []) as NewBadge[]).forEach(b => toast.success(`${b.icon ?? "🏅"} New badge: ${b.name}`));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Submit failed";
       toast.error(msg);
@@ -131,8 +143,9 @@ export default function GK() {
                   <div className="mt-3 grid gap-2">
                     {q.options.map((opt, idx) => {
                       const isSel = selected === idx;
-                      const isCorrect = submitted && idx === q.correct_index;
-                      const isWrong = submitted && isSel && idx !== q.correct_index;
+                      const known = submitted && q.correct_index !== undefined;
+                      const isCorrect = known && idx === q.correct_index;
+                      const isWrong = known && isSel && idx !== q.correct_index;
                       return (
                         <button
                           key={idx}

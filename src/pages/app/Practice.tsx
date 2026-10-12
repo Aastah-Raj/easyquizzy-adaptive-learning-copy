@@ -1,12 +1,23 @@
 import { useAuth } from "@/hooks/useAuth";
-import { quizApi, statsApi } from "@/integrations/api";
+import { quizApi } from "@/integrations/api";
 import { cn } from "@/lib/utils";
 import { BookOpen, Loader2, Sparkles, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
-const TOPICS = ["Math", "English", "GK", "History", "Science", "Reasoning", "Computer Science"];
+type CatalogItem = { code: string; name: string; count: number };
+type CatalogChapter = CatalogItem & { subject_code: string | null; grades: string[] };
+type Catalog = { subjects: CatalogItem[]; grades: CatalogItem[]; chapters: CatalogChapter[] };
+
+// A subject chip is shown if it has at least this many questions in the bank.
+// 1 = every subject that has any question gets a chip (the session cards then warn
+// "Only N questions available here" when the pick is small).
+const MIN_QUESTIONS_FOR_SUBJECT = 1;
+
+// A chapter chip is shown only if it has at least this many questions
+// (those few questions still come up when "All chapters" is selected).
+const MIN_QUESTIONS_FOR_CHAPTER = 5;
 
 const PRESETS = [
   { key: "quick", title: "Quick 10", desc: "10 questions · 5 min", icon: Zap, n: 10, secs: 300 },
@@ -17,21 +28,49 @@ const PRESETS = [
 export default function Practice() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [topic, setTopic] = useState<string | null>(null);
+  const [subject, setSubject] = useState<string | null>(null); // subject code, e.g. HISTORY
+  const [grade, setGrade] = useState<string | null>(null);     // class code, e.g. G7
+  const [chapter, setChapter] = useState<string | null>(null); // chapter code, e.g. RIVERS
   const [busy, setBusy] = useState<string | null>(null);
-  const [theta, setTheta] = useState<number | null>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
+
+  function loadCatalog() {
+    setCatalogState("loading");
+    quizApi
+      .catalog()
+      .then((c: Catalog) => { setCatalog(c); setCatalogState("ready"); })
+      .catch(() => setCatalogState("error"));
+  }
 
   useEffect(() => {
-    if (!user) return;
-    statsApi.get().then((data) => {
-      setTheta(0); // theta comes from skill profile, default 0
-    }).catch(() => setTheta(0));
-  }, [user]);
+    if (user) loadCatalog();
+  }, [user?.id]);
+
+  // Chips come from what REALLY has questions (Admin Console), not from a fixed list.
+  const subjects = (catalog?.subjects ?? [])
+    .filter((s) => s.count >= MIN_QUESTIONS_FOR_SUBJECT)
+    .sort((a, b) => b.count - a.count);
+  const subjectChapters = subject ? (catalog?.chapters ?? []).filter((c) => c.subject_code === subject) : [];
+  const gradesOfSubject = new Set(subjectChapters.flatMap((c) => c.grades));
+  const grades = (catalog?.grades ?? []).filter((g) => !subject || gradesOfSubject.has(g.code));
+  const chapters = subjectChapters
+    .filter((c) => c.count >= MIN_QUESTIONS_FOR_CHAPTER)
+    .filter((c) => !grade || c.grades.includes(grade))
+    .sort((a, b) => b.count - a.count);
+
+  const subjectInfo = subjects.find((s) => s.code === subject);
+  const chapterInfo = chapters.find((c) => c.code === chapter);
+  // How many questions exist for the current pick (unknown when a class is also picked).
+  const available: number | null = grade ? null : (chapterInfo?.count ?? subjectInfo?.count ?? null);
+
+  function pickSubject(code: string | null) { setSubject(code); setGrade(null); setChapter(null); }
+  function pickGrade(code: string | null) { setGrade(code); setChapter(null); }
 
   async function start(preset: typeof PRESETS[number]) {
     setBusy(preset.key);
     try {
-      const data = await quizApi.start("general", topic, preset.n, preset.secs);
+      const data = await quizApi.start("general", null, preset.n, preset.secs, { subject, grade, chapter });
       if (!data?.attempt?.id) throw new Error("Could not start exam");
       sessionStorage.setItem(`exam:${data.attempt.id}`, JSON.stringify(data));
       navigate(`/app/exam/${data.attempt.id}`);
@@ -44,50 +83,97 @@ export default function Practice() {
   }
 
   return (
-    <div className="px-5 pt-8 safe-top">
+    <div className="px-5 pt-8 pb-32 safe-top">
       <h1 className="text-2xl font-bold">Practice</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         Adaptive engine picks questions tuned to your level.
       </p>
 
-      {theta != null && (
-        <div className="mt-4 rounded-2xl border border-border bg-card p-4 shadow-soft">
-          <p className="text-xs uppercase tracking-wider text-muted-foreground">Current ability (θ)</p>
-          <p className="text-2xl font-bold">{theta.toFixed(2)}</p>
-          <p className="text-xs text-muted-foreground">Range −4 to +4. Higher = stronger.</p>
-        </div>
-      )}
-
-      <h2 className="mt-6 text-sm font-semibold text-muted-foreground">Filter by topic</h2>
+      {/* Subject */}
+      <h2 className="mt-6 text-sm font-semibold text-muted-foreground">Subject</h2>
       <div className="mt-2 flex flex-wrap gap-2">
-        <Chip active={topic === null} onClick={() => setTopic(null)}>All</Chip>
-        {TOPICS.map((t) => (
-          <Chip key={t} active={topic === t} onClick={() => setTopic(t)}>{t}</Chip>
+        <Chip active={!subject} onClick={() => pickSubject(null)}>All</Chip>
+        {subjects.map((s) => (
+          <Chip key={s.code} active={subject === s.code} onClick={() => pickSubject(s.code)}>{s.name}</Chip>
         ))}
       </div>
+      {catalogState === "loading" && (
+        <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+          Loading subjects... the first load can take 1-2 minutes.
+        </p>
+      )}
+      {catalogState === "error" && (
+        <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+          Could not load subjects. You can still practice "All".
+          <button onClick={loadCatalog} className="font-semibold text-primary hover:underline">Retry</button>
+        </p>
+      )}
+
+      {/* Class */}
+      {grades.length > 0 && (
+        <>
+          <h2 className="mt-6 text-sm font-semibold text-muted-foreground">Class</h2>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Chip active={!grade} onClick={() => pickGrade(null)}>All classes</Chip>
+            {grades.map((g) => (
+              <Chip key={g.code} active={grade === g.code} onClick={() => pickGrade(g.code)}>{g.name}</Chip>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Chapter (only after a subject is picked, and only chapters with enough questions) */}
+      {subject && chapters.length > 0 && (
+        <>
+          <h2 className="mt-6 text-sm font-semibold text-muted-foreground">Chapter</h2>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Chip active={!chapter} onClick={() => setChapter(null)}>All chapters</Chip>
+            {chapters.map((c) => (
+              <Chip key={c.code} active={chapter === c.code} onClick={() => setChapter(c.code)}>
+                {c.name} ({c.count})
+              </Chip>
+            ))}
+          </div>
+        </>
+      )}
 
       <h2 className="mt-6 text-sm font-semibold text-muted-foreground">Pick a session</h2>
       <div className="mt-2 grid gap-3">
-        {PRESETS.map((p) => (
-          <button
-            key={p.key}
-            disabled={busy !== null}
-            onClick={() => start(p)}
-            className="flex items-center justify-between rounded-2xl border border-border bg-card p-4 text-left shadow-soft transition-colors hover:border-primary/40 disabled:opacity-60"
-          >
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-primary text-primary-foreground">
-                <p.icon className="h-5 w-5" />
+        {PRESETS.map((p) => {
+          const short = available !== null && available < p.n;
+          return (
+            <button
+              key={p.key}
+              disabled={busy !== null}
+              onClick={() => start(p)}
+              className="flex items-center justify-between rounded-2xl border border-border bg-card p-4 text-left shadow-soft transition-colors hover:border-primary/40 disabled:opacity-60"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-primary text-primary-foreground">
+                  <p.icon className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="font-semibold">{p.title}</div>
+                  <div className="text-xs text-muted-foreground">{p.desc}</div>
+                  {short && (
+                    <div className="mt-0.5 text-xs font-semibold text-amber-600">
+                      Only {available} question{available === 1 ? "" : "s"} available here
+                    </div>
+                  )}
+                </div>
               </div>
-              <div>
-                <div className="font-semibold">{p.title}</div>
-                <div className="text-xs text-muted-foreground">{p.desc}</div>
-              </div>
-            </div>
-            {busy === p.key && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
-          </button>
-        ))}
+              {busy === p.key && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
+            </button>
+          );
+        })}
       </div>
+
+      {busy !== null && (
+        <p className="mt-3 text-center text-xs text-muted-foreground">
+          Loading questions... The first load can take 1-2 minutes. Please keep the page open.
+        </p>
+      )}
     </div>
   );
 }

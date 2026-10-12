@@ -2,11 +2,11 @@ import { useRouter } from "expo-router";
 import { BookOpen, Flame, Newspaper, Swords, Trophy, Zap } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
-    RefreshControl,
-    ScrollView, StyleSheet,
-    Text,
-    TouchableOpacity,
-    View
+  RefreshControl,
+  ScrollView, StyleSheet,
+  Text,
+  TouchableOpacity,
+  View
 } from "react-native";
 import { useAuth } from "../../hooks/useAuth";
 import { statsApi } from "../../lib/api";
@@ -84,7 +84,7 @@ export default function HomeScreen() {
         <QuickCard
           icon={<Newspaper size={22} color="#6366f1" />}
           title="Daily GK quiz"
-          desc="5 fresh questions"
+          desc="10 fresh questions"
           onPress={() => router.push("/(tabs)/gk" as any)}
         />
         <QuickCard

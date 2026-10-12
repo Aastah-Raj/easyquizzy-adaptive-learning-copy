@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { Crown, Flame, LogOut, Trophy, Zap } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { HistorySection } from '../../components/history-section';
 import { useAuth } from '../../hooks/useAuth';
 import { profileApi, statsApi } from '../../lib/api';
 
@@ -64,6 +65,9 @@ export default function Profile() {
             </View>
           )}
         </View>
+
+        {/* History of finished tests (saved on the server, still there after logout/login) */}
+        <HistorySection isGuest={!!user?.is_guest} />
 
         <View style={styles.card}>
           <Text style={styles.label}>Display name</Text>

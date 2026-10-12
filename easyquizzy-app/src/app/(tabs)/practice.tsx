@@ -1,10 +1,23 @@
 import { useRouter } from 'expo-router';
 import { BookOpen, Sparkles, Zap } from 'lucide-react-native';
-import { useState } from 'react';
-import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { getToken, quizApi } from '../../lib/api';
 
-const TOPICS = ['Math', 'English', 'GK', 'History', 'Science', 'Reasoning', 'Computer Science'];
+type CatalogItem = { code: string; name: string; count: number };
+type CatalogChapter = CatalogItem & { subject_code: string | null; grades: string[] };
+type Catalog = { subjects: CatalogItem[]; grades: CatalogItem[]; chapters: CatalogChapter[] };
+
+// A subject chip is shown if it has at least this many questions in the bank.
+// 1 = show every subject that has any question (small subjects like English get a chip too;
+// the session cards then warn "Only N questions available here").
+const MIN_QUESTIONS_FOR_SUBJECT = 1;
+
+// A chapter chip is shown only if it has at least this many questions
+// (a chapter with 1-4 questions is not worth a chip; those questions still
+// come up when "All chapters" is selected).
+const MIN_QUESTIONS_FOR_CHAPTER = 5;
+
 const PRESETS = [
   { key: 'quick', title: 'Quick 10', desc: '10 questions · 5 min', n: 10, secs: 300 },
   { key: 'adaptive', title: 'Adaptive 20', desc: '20 questions · 12 min', n: 20, secs: 720 },
@@ -13,8 +26,41 @@ const PRESETS = [
 
 export default function Practice() {
   const router = useRouter();
-  const [topic, setTopic] = useState<string | null>(null);
+  const [subject, setSubject] = useState<string | null>(null);   // subject code, e.g. HISTORY
+  const [grade, setGrade] = useState<string | null>(null);       // class code, e.g. G7
+  const [chapter, setChapter] = useState<string | null>(null);   // chapter code, e.g. RIVERS
   const [busy, setBusy] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
+
+  function loadCatalog() {
+    setCatalogState('loading');
+    quizApi
+      .catalog()
+      .then((c: Catalog) => { setCatalog(c); setCatalogState('ready'); })
+      .catch(() => setCatalogState('error'));
+  }
+  useEffect(() => { loadCatalog(); }, []);
+
+  // Chips come from what REALLY has questions (Admin Console), not from a fixed list.
+  const subjects = (catalog?.subjects ?? [])
+    .filter(s => s.count >= MIN_QUESTIONS_FOR_SUBJECT)
+    .sort((a, b) => b.count - a.count);
+  const subjectChapters = subject ? (catalog?.chapters ?? []).filter(c => c.subject_code === subject) : [];
+  const gradesOfSubject = new Set(subjectChapters.flatMap(c => c.grades));
+  const grades = (catalog?.grades ?? []).filter(g => !subject || gradesOfSubject.has(g.code));
+  const chapters = subjectChapters
+    .filter(c => c.count >= MIN_QUESTIONS_FOR_CHAPTER)
+    .filter(c => !grade || c.grades.includes(grade))
+    .sort((a, b) => b.count - a.count);
+
+  const subjectInfo = subjects.find(s => s.code === subject);
+  const chapterInfo = chapters.find(c => c.code === chapter);
+  // How many questions exist for the current pick (unknown when a class is also picked).
+  const available: number | null = grade ? null : (chapterInfo?.count ?? subjectInfo?.count ?? null);
+
+  function pickSubject(code: string | null) { setSubject(code); setGrade(null); setChapter(null); }
+  function pickGrade(code: string | null) { setGrade(code); setChapter(null); }
 
   async function start(preset: typeof PRESETS[number]) {
     setBusy(preset.key);
@@ -25,7 +71,7 @@ export default function Practice() {
         router.replace('/auth' as any);
         return;
       }
-      const data = await quizApi.start('general', topic, preset.n, preset.secs);
+      const data = await quizApi.start('general', null, preset.n, preset.secs, { subject, grade, chapter });
       if (!data?.attempt?.id) throw new Error('Could not start exam');
       router.replace(`/exam/${data.attempt.id}?data=${encodeURIComponent(JSON.stringify(data))}` as any);
     } catch (err: any) {
@@ -41,38 +87,81 @@ export default function Practice() {
         <Text style={styles.title}>Practice</Text>
         <Text style={styles.subtitle}>Adaptive engine picks questions tuned to your level.</Text>
 
-        <Text style={styles.sectionTitle}>Filter by topic</Text>
+        {/* Subject */}
+        <Text style={styles.sectionTitle}>Subject</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
-          <TouchableOpacity style={[styles.topicChip, !topic && styles.topicChipActive]} onPress={() => setTopic(null)}>
-            <Text style={[styles.topicText, !topic && styles.topicTextActive]}>All</Text>
-          </TouchableOpacity>
-          {TOPICS.map(t => (
-            <TouchableOpacity key={t} style={[styles.topicChip, topic === t && styles.topicChipActive]} onPress={() => setTopic(t)}>
-              <Text style={[styles.topicText, topic === t && styles.topicTextActive]}>{t}</Text>
-            </TouchableOpacity>
+          <Chip label="All" active={!subject} onPress={() => pickSubject(null)} />
+          {subjects.map(s => (
+            <Chip key={s.code} label={s.name} active={subject === s.code} onPress={() => pickSubject(s.code)} />
           ))}
         </ScrollView>
+        {catalogState === 'loading' && (
+          <View style={styles.statusRow}>
+            <ActivityIndicator size="small" color="#6366f1" />
+            <Text style={styles.statusText}>Loading subjects... the first load can take 1-2 minutes.</Text>
+          </View>
+        )}
+        {catalogState === 'error' && (
+          <View style={styles.statusRow}>
+            <Text style={styles.statusText}>Could not load subjects. You can still practice "All".</Text>
+            <TouchableOpacity onPress={loadCatalog}><Text style={styles.retry}>Retry</Text></TouchableOpacity>
+          </View>
+        )}
+
+        {/* Class */}
+        {grades.length > 0 && (
+          <>
+            <Text style={styles.sectionTitle}>Class</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
+              <Chip label="All classes" active={!grade} onPress={() => pickGrade(null)} />
+              {grades.map(g => (
+                <Chip key={g.code} label={g.name} active={grade === g.code} onPress={() => pickGrade(g.code)} />
+              ))}
+            </ScrollView>
+          </>
+        )}
+
+        {/* Chapter (only after a subject is picked, and only chapters with enough questions) */}
+        {subject && chapters.length > 0 && (
+          <>
+            <Text style={styles.sectionTitle}>Chapter</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
+              <Chip label="All chapters" active={!chapter} onPress={() => setChapter(null)} />
+              {chapters.map(c => (
+                <Chip key={c.code} label={`${c.name} (${c.count})`} active={chapter === c.code} onPress={() => setChapter(c.code)} />
+              ))}
+            </ScrollView>
+          </>
+        )}
 
         <Text style={styles.sectionTitle}>Pick a session</Text>
-        {PRESETS.map(p => (
-          <TouchableOpacity
-            key={p.key}
-            style={[styles.presetCard, busy !== null && styles.presetCardDisabled]}
-            disabled={busy !== null}
-            onPress={() => start(p)}
-          >
-            <View style={styles.presetIcon}>
-              {p.key === 'quick' ? <Zap size={22} color="#6366f1" /> :
-               p.key === 'adaptive' ? <Sparkles size={22} color="#6366f1" /> :
-               <BookOpen size={22} color="#6366f1" />}
-            </View>
-            <View style={styles.presetText}>
-              <Text style={styles.presetTitle}>{p.title}</Text>
-              <Text style={styles.presetDesc}>{p.desc}</Text>
-            </View>
-            {busy === p.key && <Text style={styles.loading}>...</Text>}
-          </TouchableOpacity>
-        ))}
+        {PRESETS.map(p => {
+          const short = available !== null && available < p.n;
+          return (
+            <TouchableOpacity
+              key={p.key}
+              style={[styles.presetCard, busy !== null && styles.presetCardDisabled]}
+              disabled={busy !== null}
+              onPress={() => start(p)}
+            >
+              <View style={styles.presetIcon}>
+                {p.key === 'quick' ? <Zap size={22} color="#6366f1" /> :
+                 p.key === 'adaptive' ? <Sparkles size={22} color="#6366f1" /> :
+                 <BookOpen size={22} color="#6366f1" />}
+              </View>
+              <View style={styles.presetText}>
+                <Text style={styles.presetTitle}>{p.title}</Text>
+                <Text style={styles.presetDesc}>{p.desc}</Text>
+                {short && (
+                  <Text style={styles.presetWarn}>
+                    Only {available} question{available === 1 ? '' : 's'} available here
+                  </Text>
+                )}
+              </View>
+              {busy === p.key && <Text style={styles.loading}>...</Text>}
+            </TouchableOpacity>
+          );
+        })}
 
         {busy !== null && (
           <Text style={styles.waitNote}>
@@ -81,6 +170,14 @@ export default function Practice() {
         )}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <TouchableOpacity style={[styles.topicChip, active && styles.topicChipActive]} onPress={onPress}>
+      <Text style={[styles.topicText, active && styles.topicTextActive]}>{label}</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -95,12 +192,16 @@ const styles = StyleSheet.create({
   topicChipActive: { borderColor: '#6366f1', backgroundColor: '#6366f1' },
   topicText: { fontSize: 13, fontWeight: '600', color: '#475569' },
   topicTextActive: { color: '#fff' },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -10, marginBottom: 16 },
+  statusText: { fontSize: 12, color: '#64748b', flexShrink: 1 },
+  retry: { fontSize: 12, fontWeight: '700', color: '#6366f1' },
   presetCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 10, gap: 14, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   presetCardDisabled: { opacity: 0.6 },
   presetIcon: { width: 44, height: 44, backgroundColor: '#eef2ff', borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   presetText: { flex: 1 },
   presetTitle: { fontSize: 15, fontWeight: '700', color: '#1e293b' },
   presetDesc: { fontSize: 12, color: '#64748b', marginTop: 2 },
+  presetWarn: { fontSize: 11, color: '#d97706', marginTop: 2, fontWeight: '600' },
   loading: { color: '#6366f1', fontWeight: '700' },
   waitNote: { textAlign: 'center', color: '#64748b', fontSize: 12, marginTop: 8 },
 });

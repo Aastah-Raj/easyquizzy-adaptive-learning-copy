@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../../hooks/useAuth';
 import { gkApi } from '../../lib/api';
 
-type GKQuestion = { id: string; question: string; options: string[]; correct_index: number; explanation: string; category: string };
+// correct_index / explanation are NOT sent before you submit (so nobody can read the answers
+// from the network). They arrive in the submit response (or with the questions if you already played).
+type GKQuestion = { id: string; question: string; options: string[]; correct_index?: number; explanation?: string | null; category: string };
+type ReviewItem = { question_id: string; correct_index: number; explanation: string | null };
+type NewBadge = { code: string; name: string; description?: string; icon?: string };
 type DailySet = { id: string; set_date: string; brief: string | null };
 
 export default function GK() {
@@ -15,6 +19,10 @@ export default function GK() {
   const [submitted, setSubmitted] = useState(false);
   const [result, setResult] = useState<{ score: number; total: number; xp_earned: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // NEW: badge popup state
+  const [newBadges, setNewBadges] = useState<NewBadge[]>([]);
+  const [showBadges, setShowBadges] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -47,7 +55,20 @@ export default function GK() {
       const data = await gkApi.submit(set.id, payload);
       setSubmitted(true);
       setResult({ score: data.score, total: data.total, xp_earned: data.xp_earned });
-      Alert.alert('🎉 Done!', `+${data.xp_earned} XP earned!`);
+
+      // the server now sends the correct answers + explanations here, after the answers are locked in
+      const rv: Record<string, ReviewItem> = {};
+      for (const r of (data.review ?? []) as ReviewItem[]) rv[r.question_id] = r;
+      setQuestions(qs => qs.map(q => (rv[q.id] ? { ...q, correct_index: rv[q.id].correct_index, explanation: rv[q.id].explanation } : q)));
+
+      // NEW: if backend sent new badges, show the popup; otherwise the old alert
+      const earned: NewBadge[] = Array.isArray(data.new_badges) ? data.new_badges : [];
+      if (earned.length > 0) {
+        setNewBadges(earned);
+        setShowBadges(true);
+      } else {
+        Alert.alert('🎉 Done!', `+${data.xp_earned} XP earned!`);
+      }
     } catch (err: any) {
       Alert.alert('Error', err.message);
     } finally {
@@ -59,6 +80,28 @@ export default function GK() {
 
   return (
     <SafeAreaView style={styles.container}>
+      {/* NEW: New badge popup */}
+      <Modal visible={showBadges} transparent animationType="fade" onRequestClose={() => setShowBadges(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>New badge!</Text>
+            {newBadges.map(b => (
+              <View key={b.code} style={styles.modalBadgeRow}>
+                <Text style={styles.modalEmoji}>{b.icon ?? '🏅'}</Text>
+                <Text style={styles.modalBadge}>{b.name}</Text>
+                {!!b.description && <Text style={styles.modalDesc}>{b.description}</Text>}
+              </View>
+            ))}
+            {result && result.xp_earned > 0 && (
+              <Text style={styles.modalXp}>+{result.xp_earned} XP earned</Text>
+            )}
+            <TouchableOpacity style={styles.modalBtn} onPress={() => setShowBadges(false)}>
+              <Text style={styles.modalBtnText}>Awesome!</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Daily GK</Text>
         <Text style={styles.subtitle}>{set ? new Date(set.set_date).toDateString() : 'No quiz yet'}</Text>
@@ -92,8 +135,9 @@ export default function GK() {
                   <Text style={styles.qText}>{q.question}</Text>
                   {q.options.map((opt, idx) => {
                     const isSel = selected === idx;
-                    const isCorrect = submitted && idx === q.correct_index;
-                    const isWrong = submitted && isSel && idx !== q.correct_index;
+                    const known = submitted && q.correct_index !== undefined;
+                    const isCorrect = known && idx === q.correct_index;
+                    const isWrong = known && isSel && idx !== q.correct_index;
                     return (
                       <TouchableOpacity
                         key={idx}
@@ -155,4 +199,16 @@ const styles = StyleSheet.create({
   submitBtn: { backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginTop: 8 },
   submitBtnDisabled: { backgroundColor: '#c7d2fe' },
   submitBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+
+  // NEW: badge popup styles
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 24 },
+  modalCard: { backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', width: '100%', maxWidth: 340 },
+  modalEmoji: { fontSize: 44 },
+  modalBadgeRow: { alignItems: 'center', marginTop: 14 },
+  modalDesc: { fontSize: 12, color: '#64748b', marginTop: 2, textAlign: 'center' },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: '#1e293b', marginTop: 8 },
+  modalBadge: { fontSize: 16, fontWeight: '700', color: '#6366f1', marginTop: 8 },
+  modalXp: { fontSize: 13, color: '#10b981', marginTop: 10 },
+  modalBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 32, marginTop: 20 },
+  modalBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 });

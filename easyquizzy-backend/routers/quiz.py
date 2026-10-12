@@ -8,7 +8,6 @@ from progress import award_xp
 import uuid
 import json
 import logging
-from datetime import datetime
 import math
 
 logger = logging.getLogger(__name__)
@@ -23,9 +22,9 @@ def get_current_user(authorization: str = Header(...)):
 class StartExamRequest(BaseModel):
     exam_type: str = "general"
     topic: Optional[str] = None      # old field: a subject name such as "Science" (still works)
-    subject: Optional[str] = None    # NEW: subject code or name, e.g. "HISTORY"
-    grade: Optional[str] = None      # NEW: class, e.g. "G7" or "7"
-    chapter: Optional[str] = None    # NEW: chapter name, e.g. "Rivers"
+    subject: Optional[str] = None    # subject code or name, e.g. "HISTORY"
+    grade: Optional[str] = None      # class, e.g. "G7" or "7"
+    chapter: Optional[str] = None    # chapter name, e.g. "Rivers"
     num_questions: int = 10
     duration_seconds: int = 300
 
@@ -37,6 +36,13 @@ class AnswerItem(BaseModel):
 class SubmitExamRequest(BaseModel):
     attempt_id: str
     answers: List[AnswerItem]
+
+# ─── Limits (what a client may ask for / get) ─────────────
+MAX_QUESTIONS = 50                    # questions in one test
+MAX_DURATION_SECONDS = 4 * 3600
+MIN_QUESTIONS_FOR_BONUS = 5           # the +20 XP accuracy bonus needs a test of at least this many questions
+MAX_TIME_MS = 10 * 60 * 1000          # one question never counts for more than 10 minutes
+LATE_GRACE_SECONDS = 60               # a submit later than duration + this gets NO XP (network / slow phone allowance)
 
 # ─── IRT 3PL scoring ──────────────────────────────────────
 def p3pl(theta, a, b, c):
@@ -52,24 +58,34 @@ def update_theta(theta, a, b, c, correct):
     return clamp_theta(theta + 0.3 * (int(correct) - p))
 
 # ─── Helper: make sure the snapshot column exists ─────────
-# We save the exact questions (with correct answers) we showed the student
-# at /start into this JSONB column, so /submit can score WITHOUT calling
-# the Admin Console again — faster, and still works if that service is
-# briefly unreachable at submit time.
-def ensure_snapshot_column(cur):
+# The exact questions (with correct answers) shown at /start are saved in this JSONB column,
+# so /submit can score WITHOUT calling the Admin Console again.
+# ALTER TABLE takes a lock EVERY time it runs, so it runs once per server start.
+# FIX: the "ready" flag is set only AFTER the change is committed (before, a rollback could
+# leave the flag True while the column did not exist).
+# Better still: run this once by hand and this code never has to do anything:
+#   ALTER TABLE public.exam_attempts ADD COLUMN IF NOT EXISTS questions_snapshot JSONB;
+_SNAPSHOT_COLUMN_READY = False
+
+def ensure_snapshot_column(db, cur):
+    global _SNAPSHOT_COLUMN_READY
+    if _SNAPSHOT_COLUMN_READY:
+        return
     cur.execute("ALTER TABLE public.exam_attempts ADD COLUMN IF NOT EXISTS questions_snapshot JSONB")
+    db.commit()
+    _SNAPSHOT_COLUMN_READY = True
 
 # ─── Start Exam ───────────────────────────────────────────
 @router.post("/start")
 def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depends(get_db)):
-    # IMPORTANT: fetch questions BEFORE touching the DB.
-    # If the Admin Console is asleep, fetch_questions may wait up to ~2 min
-    # (retrying). We must not hold a DB transaction / table lock
-    # (ALTER TABLE below) during that wait.
+    num_questions = max(1, min(body.num_questions, MAX_QUESTIONS))
+    duration_seconds = max(30, min(body.duration_seconds, MAX_DURATION_SECONDS))
+    # IMPORTANT: fetch questions BEFORE touching the DB. If the Admin Console is asleep,
+    # fetch_questions may wait up to ~2 min; no DB transaction may be open during that wait.
     try:
         raw_questions = fetch_questions(
             topic=body.topic, subject=body.subject, grade=body.grade,
-            chapter=body.chapter, limit=body.num_questions,
+            chapter=body.chapter, limit=num_questions,
         )
     except Exception as e:
         logger.warning("Admin service fetch failed: %r", e)
@@ -91,32 +107,34 @@ def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depend
     for q in questions:
         q["topic"] = q.get("subject") or selected
 
-    cur = db.cursor()
-    ensure_snapshot_column(cur)
-
-    # User's skill profile is still ours — Admin Console knows nothing about this user.
-    cur.execute("SELECT theta FROM public.user_skill_profile WHERE user_id = %s LIMIT 1", (user["sub"],))
-    theta_row = cur.fetchone()
-    theta = float(theta_row[0]) if theta_row else 0.0
-
     attempt_id = str(uuid.uuid4())
-    started_at = datetime.utcnow()
+    cur = db.cursor()
+    try:
+        ensure_snapshot_column(db, cur)
 
-    cur.execute("""
-        INSERT INTO public.exam_attempts
-        (id, user_id, exam_type, topic, num_questions, duration_seconds, status, started_at, questions_snapshot)
-        VALUES (%s, %s, %s, %s, %s, %s, 'in_progress', %s, %s::jsonb)
-    """, (attempt_id, user["sub"], body.exam_type, selected, len(questions),
-          body.duration_seconds, started_at, json.dumps(questions)))
-    db.commit()
-    cur.close()
+        # started_at comes from the DATABASE clock (NOW()), and /submit compares against the same
+        # clock, so the time limit is exact whatever the server's / column's time zone is.
+        cur.execute("""
+            INSERT INTO public.exam_attempts
+            (id, user_id, exam_type, topic, num_questions, duration_seconds, status, started_at, questions_snapshot)
+            VALUES (%s, %s, %s, %s, %s, %s, 'in_progress', NOW(), %s::jsonb)
+            RETURNING started_at
+        """, (attempt_id, user["sub"], body.exam_type, selected, len(questions),
+              duration_seconds, json.dumps(questions)))
+        started_at = cur.fetchone()[0]
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        cur.close()
 
     return {
         "attempt": {
             "id": attempt_id,
-            "duration_seconds": body.duration_seconds,
+            "duration_seconds": duration_seconds,
             "num_questions": len(questions),
-            "started_at": started_at.isoformat()
+            "started_at": started_at.isoformat() if hasattr(started_at, "isoformat") else str(started_at)
         },
         "questions": [
             {
@@ -128,109 +146,145 @@ def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depend
     }
 
 # ─── Submit Exam ──────────────────────────────────────────
+# The score is worked out from the questions we SHOWN (the snapshot saved at /start), never
+# from the list the client sends:
+#   * every question counts once (a repeated question_id is ignored after the first answer),
+#   * question ids that are not in the test are ignored,
+#   * total = number of questions in the test, so skipping questions can not raise accuracy,
+#   * the attempt row is locked (FOR UPDATE), so two parallel submits can not both give XP,
+#   * NEW: a submit later than duration + LATE_GRACE_SECONDS is still scored and shown, but gives
+#     NO XP / streak / skill change (before, anybody could start a test, look the answers up
+#     for hours, and then submit for full XP).
 @router.post("/submit")
 def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depends(get_db)):
-    cur = db.cursor()
-    ensure_snapshot_column(cur)
-
-    # Verify attempt belongs to user, and pull the snapshot we saved at /start
-    cur.execute("""
-        SELECT id, started_at, questions_snapshot FROM public.exam_attempts
-        WHERE id = %s AND user_id = %s AND status = 'in_progress'
-    """, (body.attempt_id, user["sub"]))
-    attempt = cur.fetchone()
-    if not attempt:
-        cur.close()
+    try:
+        uuid.UUID(body.attempt_id)
+    except ValueError:
         raise HTTPException(status_code=404, detail="Attempt not found or already submitted")
 
-    snapshot = attempt[2] or []
-    # Same lookup shape the old local-DB query used to give us
-    questions = {q["id"]: q for q in snapshot}
+    cur = db.cursor()
+    try:
+        ensure_snapshot_column(db, cur)
 
-    # Get user theta (clamped, so an old out-of-range value in the DB cannot keep growing)
-    cur.execute("SELECT theta FROM public.user_skill_profile WHERE user_id = %s LIMIT 1", (user["sub"],))
-    theta_row = cur.fetchone()
-    theta = clamp_theta(float(theta_row[0])) if theta_row else 0.0
+        # Verify attempt belongs to user, and pull the snapshot we saved at /start
+        cur.execute("""
+            SELECT id, EXTRACT(EPOCH FROM (NOW() - started_at)), questions_snapshot, duration_seconds
+            FROM public.exam_attempts
+            WHERE id = %s AND user_id = %s AND status = 'in_progress'
+            FOR UPDATE
+        """, (body.attempt_id, user["sub"]))
+        attempt = cur.fetchone()
+        if not attempt:
+            raise HTTPException(status_code=404, detail="Attempt not found or already submitted")
 
-    score = 0
-    total = len(body.answers)
-    topic_stats = {}
-    review = []
-    total_time = 0
+        elapsed_s = float(attempt[1] or 0)
+        snapshot = attempt[2] or []
+        allowed_s = int(attempt[3] or MAX_DURATION_SECONDS) + LATE_GRACE_SECONDS
+        late = elapsed_s > allowed_s
+        if not snapshot:
+            raise HTTPException(status_code=400, detail="This attempt has no questions")
 
-    for ans in body.answers:
-        q = questions.get(ans.question_id)
-        if not q:
-            continue
+        # first answer per question wins
+        first_answer = {}
+        for a in body.answers:
+            if a.question_id not in first_answer:
+                first_answer[a.question_id] = a
 
-        correct_index = q["correct_index"]
-        difficulty = q["difficulty"]
-        is_correct = ans.selected_index == correct_index
-        if is_correct:
-            score += 1
+        # Get user theta (clamped, so an old out-of-range value in the DB cannot keep growing)
+        cur.execute("SELECT theta FROM public.user_skill_profile WHERE user_id = %s LIMIT 1", (user["sub"],))
+        theta_row = cur.fetchone()
+        theta = clamp_theta(float(theta_row[0])) if theta_row else 0.0
 
-        # Admin Console's public API doesn't expose IRT parameters (a/b/c)
-        # yet, so we fall back to neutral defaults — same as before when
-        # irt_a/b/c were NULL in the old local table.
-        a, b, c = 1.0, 0.0, 0.25
-        theta = update_theta(theta, a, b, c, is_correct)
+        score = 0
+        total = len(snapshot)
+        topic_stats = {}
+        review = []
+        total_time = 0
 
-        topic_key = q.get("topic") or "General"
-        if topic_key not in topic_stats:
-            topic_stats[topic_key] = {"correct": 0, "total": 0}
-        topic_stats[topic_key]["total"] += 1
-        if is_correct:
-            topic_stats[topic_key]["correct"] += 1
+        for q in snapshot:
+            ans = first_answer.get(q["id"])
+            n_options = len(q.get("options") or [])
+            selected = ans.selected_index if ans else None
+            if selected is not None and not (0 <= selected < n_options):
+                selected = None                       # an index that does not exist is "not answered"
+            time_ms = max(0, min(ans.time_ms, MAX_TIME_MS)) if ans else 0
 
-        total_time += ans.time_ms
+            correct_index = q["correct_index"]
+            difficulty = q["difficulty"]
+            is_correct = selected is not None and selected == correct_index
+            if is_correct:
+                score += 1
 
-        review.append({
-            "question_id": q["id"],
-            "question": q["question"],
-            "options": q["options"],
-            "correct_index": correct_index,
-            "selected_index": ans.selected_index,
-            "is_correct": is_correct,
-            "explanation": q.get("explanation"),
-            "topic": topic_key,
-            "difficulty": difficulty
-        })
+            # Admin Console's public API doesn't expose IRT parameters (a/b/c) yet -> neutral defaults.
+            # A late submit does not change the skill estimate.
+            if not late:
+                theta = update_theta(theta, 1.0, 0.0, 0.25, is_correct)
+
+            topic_key = q.get("topic") or "General"
+            if topic_key not in topic_stats:
+                topic_stats[topic_key] = {"correct": 0, "total": 0}
+            topic_stats[topic_key]["total"] += 1
+            if is_correct:
+                topic_stats[topic_key]["correct"] += 1
+
+            total_time += time_ms
+
+            review.append({
+                "question_id": q["id"],
+                "question": q["question"],
+                "options": q["options"],
+                "correct_index": correct_index,
+                "selected_index": selected,
+                "is_correct": is_correct,
+                "explanation": q.get("explanation"),
+                "topic": topic_key,
+                "difficulty": difficulty
+            })
+
+            cur.execute("""
+                INSERT INTO public.responses
+                (id, attempt_id, question_id, selected_index, is_correct, time_ms, difficulty, user_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """, (str(uuid.uuid4()), body.attempt_id, q["id"], selected, is_correct, time_ms, difficulty, user["sub"]))
+
+        accuracy = score / total if total > 0 else 0
+        avg_time_ms = total_time // total if total > 0 else 0
 
         cur.execute("""
-            INSERT INTO public.responses
-            (id, attempt_id, question_id, selected_index, is_correct, time_ms, difficulty, user_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        """, (str(uuid.uuid4()), body.attempt_id, q["id"], ans.selected_index, is_correct, ans.time_ms, difficulty, user["sub"]))
+            UPDATE public.exam_attempts
+            SET status = 'submitted', score = %s, total = %s, accuracy = %s,
+                theta = %s, avg_time_ms = %s, submitted_at = NOW()
+            WHERE id = %s
+        """, (score, total, accuracy, theta, avg_time_ms, body.attempt_id))
 
-    accuracy = score / total if total > 0 else 0
-    avg_time_ms = total_time // total if total > 0 else 0
+        new_badges = []
+        xp_earned = 0
+        if not late:
+            cur.execute("""
+                INSERT INTO public.user_skill_profile (user_id, theta, attempts, accuracy)
+                VALUES (%s, %s, 1, %s)
+                ON CONFLICT (user_id) DO UPDATE
+                SET theta = %s,
+                    attempts = user_skill_profile.attempts + 1,
+                    accuracy = (user_skill_profile.accuracy + %s) / 2
+            """, (user["sub"], theta, accuracy, theta, accuracy))
 
-    cur.execute("""
-        UPDATE public.exam_attempts
-        SET status = 'submitted', score = %s, total = %s, accuracy = %s,
-            theta = %s, avg_time_ms = %s, submitted_at = NOW()
-        WHERE id = %s
-    """, (score, total, accuracy, theta, avg_time_ms, body.attempt_id))
+            bonus = 20 if (accuracy >= 0.8 and total >= MIN_QUESTIONS_FOR_BONUS) else 0
+            xp_earned = score * 10 + bonus
 
-    cur.execute("""
-        INSERT INTO public.user_skill_profile (user_id, theta, attempts, accuracy)
-        VALUES (%s, %s, 1, %s)
-        ON CONFLICT (user_id) DO UPDATE
-        SET theta = %s,
-            attempts = user_skill_profile.attempts + 1,
-            accuracy = (user_skill_profile.accuracy + %s) / 2
-    """, (user["sub"], theta, accuracy, theta, accuracy))
+            # XP + streak + level + league + badges in one place (progress.py)
+            award = award_xp(cur, user["sub"], xp_earned)
+            new_badges = award.get("new_badges", [])   # [{code, name, description, icon}, ...]
 
-    xp_earned = score * 10 + (20 if accuracy >= 0.8 else 0)
+        db.commit()
 
-    # XP + streak + level + league in one place (progress.py)
-    award_xp(cur, user["sub"], xp_earned)
-
-    db.commit()
-
-    cur.execute("SELECT xp, level, current_streak, league FROM public.user_stats WHERE user_id = %s", (user["sub"],))
-    updated_stats = cur.fetchone()
-    cur.close()
+        cur.execute("SELECT xp, level, current_streak, league FROM public.user_stats WHERE user_id = %s", (user["sub"],))
+        updated_stats = cur.fetchone()
+    except Exception:
+        db.rollback()          # also releases the FOR UPDATE lock when we raise a 404 / 400 above
+        raise
+    finally:
+        cur.close()
 
     topic_breakdown = [
         {
@@ -250,14 +304,15 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
             "total": total,
             "accuracy": accuracy,
             "theta": theta,
-            "avg_time_ms": avg_time_ms
+            "avg_time_ms": avg_time_ms,
+            "late": late,                      # True = submitted after the time limit: scored, but no XP
         },
         "review": review,
         "topicBreakdown": topic_breakdown,
         "skill": {"theta": theta, "attempts": 1, "accuracy": accuracy},
         "gamification": {
             "xp_earned": xp_earned,
-            "new_badges": [],
+            "new_badges": new_badges,
             "stats": {
                 "current_streak": updated_stats[2] if updated_stats else 0,
                 "level": updated_stats[1] if updated_stats else 1,
@@ -286,6 +341,7 @@ def quiz_catalog(user=Depends(get_current_user)):
 @router.get("/history")
 def quiz_history(limit: int = 50, offset: int = 0, user=Depends(get_current_user), db=Depends(get_db)):
     limit = max(1, min(limit, 100))
+    offset = max(0, offset)
     cur = db.cursor()
     try:
         cur.execute("""
@@ -320,6 +376,8 @@ def quiz_history(limit: int = 50, offset: int = 0, user=Depends(get_current_user
 # ─── History: one past test, question by question ─────────────────────────
 # Built from the snapshot saved at /start (questions + correct answers + explanation)
 # and the answers saved at /submit (responses table).
+# FIX: this used to work for an attempt that was still IN PROGRESS, so anybody could start a
+# test, call this endpoint and read every correct answer. Now only a SUBMITTED attempt is shown.
 @router.get("/attempt/{attempt_id}")
 def quiz_attempt_detail(attempt_id: str, user=Depends(get_current_user), db=Depends(get_db)):
     try:
@@ -337,6 +395,8 @@ def quiz_attempt_detail(attempt_id: str, user=Depends(get_current_user), db=Depe
         a = cur.fetchone()
         if not a:
             raise HTTPException(status_code=404, detail="Attempt not found")
+        if a[12] != "submitted":
+            raise HTTPException(status_code=403, detail="Finish and submit this test to see the answers.")
 
         cur.execute("""
             SELECT question_id, selected_index, is_correct, time_ms

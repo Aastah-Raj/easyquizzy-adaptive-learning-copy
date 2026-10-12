@@ -6,6 +6,15 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
+// CHANGES in this version (the look of the screen is the same):
+//   * The server no longer shows you the other player's answer / score for the question you are
+//     on (it was possible to wait, look at their result and copy the right answer). Their score
+//     now goes up after BOTH of you have answered a question. "other_answered_current" tells us
+//     whether they already answered the question you are on.
+//   * "Cancel" while searching now really deletes the waiting room (before, it only left the page).
+//   * If the room no longer exists (host cancelled) the screen goes back instead of spinning forever.
+//   * Polling stops when the match is finished.
+
 interface Room {
   id: string;
   status: "waiting" | "active" | "finished";
@@ -21,6 +30,7 @@ interface Room {
   opponent_answers: any[];
   current_idx: number;
   winner_id: string | null;
+  other_answered_current?: boolean;
   question?: Question | null;
 }
 
@@ -44,15 +54,38 @@ export default function Battle() {
   // Poll room every 2 seconds (replacing Supabase realtime)
   useEffect(() => {
     if (!roomId) return;
-    const fetchRoom = () => {
-      battleApi.getRoom(roomId).then((data) => setRoom(data as Room)).catch(() => {});
-    };
-    fetchRoom();
-    const interval = setInterval(fetchRoom, 2000);
-    return () => clearInterval(interval);
-  }, [roomId]);
+    let stopped = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
 
-  // Load current question when current_idx changes — ab backend room response ke saath aata hai
+    const fetchRoom = () => {
+      battleApi
+        .getRoom(roomId)
+        .then((data) => {
+          if (stopped) return;
+          setRoom(data as Room);
+          if ((data as Room).status === "finished" && timer) clearInterval(timer);
+        })
+        .catch((e: unknown) => {
+          const msg = e instanceof Error ? e.message : "";
+          // deleted (the host cancelled) or not your room: leave instead of spinning forever
+          if (/room not found/i.test(msg) && !stopped) {
+            if (timer) clearInterval(timer);
+            toast.error("This match is no longer available.");
+            navigate("/app/multiplayer", { replace: true });
+          }
+          // any other error (slow server, network): just try again on the next poll
+        });
+    };
+
+    fetchRoom();
+    timer = setInterval(fetchRoom, 2000);
+    return () => {
+      stopped = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [roomId, navigate]);
+
+  // Load current question when current_idx changes — the backend sends it with the room response
   useEffect(() => {
     if (!room || room.status !== "active") return;
     if (lastQIdxRef.current !== room.current_idx) {
@@ -60,7 +93,7 @@ export default function Battle() {
       setSelected(null);
       setQuestionStart(Date.now());
     }
-    // Har poll pe room.question update hota hai, usi se set karo
+    // room.question is refreshed on every poll
     setQuestion(room.question ?? null);
   }, [room]);
 
@@ -70,9 +103,16 @@ export default function Battle() {
   const myScore = isHost ? room.host_score : room.opponent_score;
   const oppScore = isHost ? room.opponent_score : room.host_score;
   const myAnswers = isHost ? room.host_answers : room.opponent_answers;
-  const oppAnswers = isHost ? room.opponent_answers : room.host_answers;
   const iAnswered = (myAnswers || []).some((a: any) => a.idx === room.current_idx);
-  const oppAnsweredCurrent = (oppAnswers || []).some((a: any) => a.idx === room.current_idx);
+
+  async function cancelSearch() {
+    try {
+      await battleApi.cancel(room!.id);
+    } catch {
+      // we are leaving anyway; the server also removes abandoned rooms
+    }
+    navigate("/app/multiplayer");
+  }
 
   if (room.status === "waiting") {
     return (
@@ -81,7 +121,7 @@ export default function Battle() {
           <Swords className="mx-auto h-12 w-12 text-primary animate-pulse" />
           <h1 className="text-2xl font-bold">Searching for opponent…</h1>
           <p className="text-sm text-muted-foreground">Topic: {room.topic} · Difficulty {room.difficulty} · {room.num_questions} questions</p>
-          <Button variant="outline" onClick={() => navigate("/app/multiplayer")}>Cancel</Button>
+          <Button variant="outline" onClick={cancelSearch}>Cancel</Button>
         </div>
       </Center>
     );
@@ -160,10 +200,16 @@ export default function Battle() {
                 );
               })}
             </div>
+            {!iAnswered && room.other_answered_current && (
+              <div className="mt-5 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Clock className="h-4 w-4" />
+                Opponent has answered
+              </div>
+            )}
             {iAnswered && (
               <div className="mt-5 flex items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Clock className="h-4 w-4" />
-                {oppAnsweredCurrent ? "Loading next question…" : "Waiting for opponent…"}
+                Waiting for opponent…
               </div>
             )}
           </>
