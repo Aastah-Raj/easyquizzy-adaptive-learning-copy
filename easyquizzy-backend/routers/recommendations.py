@@ -12,6 +12,7 @@ def get_current_user(authorization: str = Header(...)):
 @router.get("/")
 def get_recommendations(kind: Optional[str] = None, limit: int = 3,
                         user=Depends(get_current_user), db=Depends(get_db)):
+    limit = max(1, min(limit, 20))      # CHANGED: a client can no longer ask for thousands of rows
     cur = db.cursor()
 
     # Get user accuracy

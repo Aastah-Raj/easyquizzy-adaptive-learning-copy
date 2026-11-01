@@ -5,10 +5,13 @@ from database import get_db
 from routers.auth import verify_token
 from admin_api_client import fetch_questions, normalize_question, is_usable, fetch_catalog
 from progress import award_xp
+from school_service import load_school, admin_failure
 import uuid
 import json
 import logging
 import math
+
+import psycopg2
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +47,11 @@ MIN_QUESTIONS_FOR_BONUS = 5           # the +20 XP accuracy bonus needs a test o
 MAX_TIME_MS = 10 * 60 * 1000          # one question never counts for more than 10 minutes
 LATE_GRACE_SECONDS = 60               # a submit later than duration + this gets NO XP (network / slow phone allowance)
 
+# NOTE (exams): this file is PRACTICE. Published exams live in routers/exam.py (addresses /quiz/exam/...), which is
+# included at the bottom of this file. Exam attempts are stored in the same exam_attempts table (assessment_id is set),
+# so the history and the attempt-detail endpoints below leave them out: an exam's correct answers are shown only by
+# /quiz/exam/attempts/{id}/review, when it is safe.
+
 # ─── IRT 3PL scoring ──────────────────────────────────────
 def p3pl(theta, a, b, c):
     return c + (1 - c) / (1 + math.exp(-a * (theta - b)))
@@ -71,28 +79,50 @@ def ensure_snapshot_column(db, cur):
     global _SNAPSHOT_COLUMN_READY
     if _SNAPSHOT_COLUMN_READY:
         return
+    # migrations.py creates the column at startup. A plain look-up takes no table lock (an ALTER does, even when nothing changes).
+    cur.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                "AND table_name = 'exam_attempts' AND column_name = 'questions_snapshot'")
+    if cur.fetchone():
+        _SNAPSHOT_COLUMN_READY = True
+        return
     cur.execute("ALTER TABLE public.exam_attempts ADD COLUMN IF NOT EXISTS questions_snapshot JSONB")
     db.commit()
     _SNAPSHOT_COLUMN_READY = True
+
+# What a client sends is checked: text fields get a length limit, and exam_type (it goes into the table) a simple format.
+def _clean_text(value, field, max_len=60):
+    if value is None:
+        return None
+    v = " ".join(str(value).split())
+    if len(v) > max_len:
+        raise HTTPException(status_code=400, detail=f"{field} is too long")
+    return v or None
 
 # ─── Start Exam ───────────────────────────────────────────
 @router.post("/start")
 def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depends(get_db)):
     num_questions = max(1, min(body.num_questions, MAX_QUESTIONS))
     duration_seconds = max(30, min(body.duration_seconds, MAX_DURATION_SECONDS))
+    exam_type = (body.exam_type or "").strip()
+    if not exam_type or len(exam_type) > 30 or not exam_type.isprintable() or exam_type.lower() == "assessment":
+        raise HTTPException(status_code=400, detail="Invalid test type")   # "assessment" is reserved for published exams
+    body.exam_type = exam_type
+    body.topic = _clean_text(body.topic, "Topic")
+    body.subject = _clean_text(body.subject, "Subject")
+    body.grade = _clean_text(body.grade, "Class", 20)
+    body.chapter = _clean_text(body.chapter, "Chapter", 100)
+    # SCHOOLS: the questions come from the STUDENT'S OWN school (its own Admin Console key). The school is read
+    # from the student's profile, never from the request. load_school also gives the DB connection back.
+    school = load_school(db, user["sub"])
     # IMPORTANT: fetch questions BEFORE touching the DB. If the Admin Console is asleep,
     # fetch_questions may wait up to ~2 min; no DB transaction may be open during that wait.
     try:
         raw_questions = fetch_questions(
             topic=body.topic, subject=body.subject, grade=body.grade,
-            chapter=body.chapter, limit=num_questions,
+            chapter=body.chapter, limit=num_questions, api_key=school["api_key"],
         )
     except Exception as e:
-        logger.warning("Admin service fetch failed: %r", e)
-        raise HTTPException(
-            status_code=503,
-            detail="Questions service is waking up. Please try again in a minute."
-        )
+        raise admin_failure(e, school)
 
     if not raw_questions:
         raise HTTPException(status_code=404, detail="No questions found. Please add approved questions in the Admin Console first.")
@@ -123,6 +153,9 @@ def start_exam(body: StartExamRequest, user=Depends(get_current_user), db=Depend
               duration_seconds, json.dumps(questions)))
         started_at = cur.fetchone()[0]
         db.commit()
+    except psycopg2.errors.CheckViolation:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Invalid test type")
     except Exception:
         db.rollback()
         raise
@@ -167,10 +200,11 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
         ensure_snapshot_column(db, cur)
 
         # Verify attempt belongs to user, and pull the snapshot we saved at /start
+        # (assessment_id IS NULL: a published exam is submitted through /quiz/exam/..., never here)
         cur.execute("""
             SELECT id, EXTRACT(EPOCH FROM (NOW() - started_at)), questions_snapshot, duration_seconds
             FROM public.exam_attempts
-            WHERE id = %s AND user_id = %s AND status = 'in_progress'
+            WHERE id = %s AND user_id = %s AND status = 'in_progress' AND assessment_id IS NULL
             FOR UPDATE
         """, (body.attempt_id, user["sub"]))
         attempt = cur.fetchone()
@@ -325,19 +359,18 @@ def submit_exam(body: SubmitExamRequest, user=Depends(get_current_user), db=Depe
 
 # ─── Catalog: which subjects / classes / chapters really have questions ───
 # The app draws its filter chips from this, so a chip never leads to an empty list.
+# SCHOOLS: it is the catalog of the student's own school.
 @router.get("/catalog")
-def quiz_catalog(user=Depends(get_current_user)):
+def quiz_catalog(user=Depends(get_current_user), db=Depends(get_db)):
+    school = load_school(db, user["sub"])
     try:
-        return fetch_catalog()
+        return fetch_catalog(api_key=school["api_key"])
     except Exception as e:
-        logger.warning("Admin service catalog failed: %r", e)
-        raise HTTPException(
-            status_code=503,
-            detail="Questions service is waking up. Please try again in a minute."
-        )
+        raise admin_failure(e, school)
 
 
-# ─── History: list of this user's finished tests ──────────────────────────
+# ─── History: list of this user's finished PRACTICE tests ─────────────────
+# (published exams are listed by /quiz/exam/history, so assessment_id IS NULL here)
 @router.get("/history")
 def quiz_history(limit: int = 50, offset: int = 0, user=Depends(get_current_user), db=Depends(get_db)):
     limit = max(1, min(limit, 100))
@@ -347,13 +380,14 @@ def quiz_history(limit: int = 50, offset: int = 0, user=Depends(get_current_user
         cur.execute("""
             SELECT id, exam_type, topic, num_questions, score, total, accuracy, submitted_at
             FROM public.exam_attempts
-            WHERE user_id = %s AND status = 'submitted'
+            WHERE user_id = %s AND status = 'submitted' AND assessment_id IS NULL
             ORDER BY submitted_at DESC NULLS LAST
             LIMIT %s OFFSET %s
         """, (user["sub"], limit, offset))
         rows = cur.fetchall()
         cur.execute("""
-            SELECT COUNT(*) FROM public.exam_attempts WHERE user_id = %s AND status = 'submitted'
+            SELECT COUNT(*) FROM public.exam_attempts
+            WHERE user_id = %s AND status = 'submitted' AND assessment_id IS NULL
         """, (user["sub"],))
         total = cur.fetchone()[0]
     finally:
@@ -378,6 +412,8 @@ def quiz_history(limit: int = 50, offset: int = 0, user=Depends(get_current_user
 # and the answers saved at /submit (responses table).
 # FIX: this used to work for an attempt that was still IN PROGRESS, so anybody could start a
 # test, call this endpoint and read every correct answer. Now only a SUBMITTED attempt is shown.
+# NEW: and never a published exam's attempt (assessment_id IS NULL): its answers are shown only
+# by /quiz/exam/attempts/{id}/review, after the exam window is over.
 @router.get("/attempt/{attempt_id}")
 def quiz_attempt_detail(attempt_id: str, user=Depends(get_current_user), db=Depends(get_db)):
     try:
@@ -390,7 +426,7 @@ def quiz_attempt_detail(attempt_id: str, user=Depends(get_current_user), db=Depe
         cur.execute("""
             SELECT id, exam_type, topic, num_questions, duration_seconds, score, total,
                    accuracy, avg_time_ms, started_at, submitted_at, questions_snapshot, status
-            FROM public.exam_attempts WHERE id = %s AND user_id = %s
+            FROM public.exam_attempts WHERE id = %s AND user_id = %s AND assessment_id IS NULL
         """, (attempt_id, user["sub"]))
         a = cur.fetchone()
         if not a:
@@ -435,3 +471,9 @@ def quiz_attempt_detail(attempt_id: str, user=Depends(get_current_user), db=Depe
         },
         "review": review,
     }
+
+
+# ─── Published exams (routers/exam.py): addresses /quiz/exam/... ──────────
+# Included LAST, after every route of this file is defined.
+from routers.exam import router as exam_router  # noqa: E402
+router.include_router(exam_router)

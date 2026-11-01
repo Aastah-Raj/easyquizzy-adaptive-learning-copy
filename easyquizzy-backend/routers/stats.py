@@ -51,16 +51,25 @@ def get_entitlements(user=Depends(get_current_user), db=Depends(get_db)):
     }
 
 # ─── Leaderboard ──────────────────────────────────────────
+# SCHOOLS: each school has its own leaderboard (a student sees only the players of his own school).
+# CHANGED: you must be signed in. Before, anybody on the internet could download the top 50 players
+# (their ids, names and pictures) without an account.
 @router.get("/leaderboard")
-def get_leaderboard(db=Depends(get_db)):
+def get_leaderboard(user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
+    cur.execute("SELECT school_id FROM public.profiles WHERE id = %s", (user["sub"],))
+    me = cur.fetchone()
+    if not me or me[0] is None:          # no school chosen yet: nobody to compare with
+        cur.close()
+        return []
     cur.execute("""
         SELECT us.user_id, p.display_name, p.avatar_url, us.xp, us.level, us.league, us.current_streak
         FROM public.user_stats us
         JOIN public.profiles p ON p.id = us.user_id
+        WHERE p.school_id = %s
         ORDER BY us.xp DESC
         LIMIT 50
-    """)
+    """, (me[0],))
     rows = cur.fetchall()
     cur.close()
     return [{"user_id": r[0], "display_name": r[1], "avatar_url": r[2],

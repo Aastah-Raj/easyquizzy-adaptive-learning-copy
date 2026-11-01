@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from database import get_db
 from routers.auth import verify_token
 from admin_api_client import fetch_questions, normalize_question, is_usable
+from school_service import load_school, admin_failure
 import uuid
 import json
 import logging
@@ -51,6 +52,12 @@ def ensure_snapshot_column(cur):
     global _snapshot_column_ready
     if _snapshot_column_ready:
         return
+    # migrations.py creates the column at startup. A plain look-up takes no table lock (an ALTER does, even when nothing changes).
+    cur.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                "AND table_name = 'match_rooms' AND column_name = 'questions_snapshot'")
+    if cur.fetchone():
+        _snapshot_column_ready = True
+        return
     cur.execute("ALTER TABLE public.match_rooms ADD COLUMN IF NOT EXISTS questions_snapshot JSONB")
     cur.connection.commit()
     _snapshot_column_ready = True
@@ -65,15 +72,16 @@ def _parse_ids(question_ids):
 # ─── Helper: join a room that is already waiting ──────────
 # Only rooms younger than 2 minutes are joinable (older ones are abandoned).
 # Returns the response dict if we joined a room, otherwise None.
-def _try_join_waiting(cur, db, body: CreateRoomRequest, user):
+def _try_join_waiting(cur, db, body: CreateRoomRequest, user, school_id):
+    # only rooms of the player's OWN school can be joined
     cur.execute(f"""
         SELECT id FROM public.match_rooms
         WHERE status = 'waiting' AND topic = %s AND difficulty = %s
-        AND host_id != %s
+        AND host_id != %s AND school_id = %s
         AND created_at > now() - interval '{ROOM_WAIT_INTERVAL}'
         ORDER BY created_at ASC
         LIMIT 1
-    """, (body.topic, body.difficulty, user["sub"]))
+    """, (body.topic, body.difficulty, user["sub"], school_id))
     waiting = cur.fetchone()
     if not waiting:
         return None
@@ -105,6 +113,7 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
     body.difficulty = max(0, min(body.difficulty, 5))
     body.num_questions = max(1, min(body.num_questions, 20))
 
+    school = load_school(db, user["sub"])      # the player's own school (400 if none chosen yet)
     cur = db.cursor()
     try:
         ensure_snapshot_column(cur)
@@ -128,8 +137,8 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
         if mine:
             return {"room_id": str(mine[0]), "role": "host", "question_ids": _parse_ids(mine[1])}
 
-        # Find waiting room with same settings
-        joined = _try_join_waiting(cur, db, body, user)
+        # Find waiting room with same settings (same school)
+        joined = _try_join_waiting(cur, db, body, user, school["id"])
         if joined:
             return joined
 
@@ -137,6 +146,8 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
         # Console is asleep, fetch_questions may wait up to ~2 min, and we must
         # not hold DB locks during that time.
         db.rollback()
+        cur.close()
+        db.release()              # also give the connection back to the pool while we wait
 
         # New room: questions come from the Admin Console's public API.
         try:
@@ -144,20 +155,18 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
             subject_filter = None if body.topic.lower() in ("", "general", "all") else body.topic
             # difficulty 0 = any level -> no difficulty filter
             difficulty_filter = body.difficulty if body.difficulty > 0 else None
-            raw_questions = fetch_questions(subject=subject_filter, difficulty=difficulty_filter, limit=body.num_questions)
+            raw_questions = fetch_questions(subject=subject_filter, difficulty=difficulty_filter, limit=body.num_questions,
+                                            api_key=school["api_key"])
         except Exception as e:
-            logger.warning("Admin service fetch failed: %r", e)
-            raise HTTPException(
-                status_code=503,
-                detail="Questions service is waking up. Please try again in a minute."
-            )
+            raise admin_failure(e, school)
 
         if not raw_questions:
             raise HTTPException(status_code=404, detail="No questions available for this topic/difficulty yet.")
 
         # While we were waiting, another player may have opened a room with
         # the same settings: join them instead of creating a second room.
-        joined = _try_join_waiting(cur, db, body, user)
+        cur = db.cursor()         # a fresh connection from the pool
+        joined = _try_join_waiting(cur, db, body, user, school["id"])
         if joined:
             return joined
 
@@ -172,9 +181,10 @@ def join_or_create(body: CreateRoomRequest, user=Depends(get_current_user), db=D
             INSERT INTO public.match_rooms
             (id, host_id, status, topic, difficulty, num_questions, question_ids,
              host_score, opponent_score, host_answers, opponent_answers, current_idx,
-             questions_snapshot, created_at)
-            VALUES (%s, %s, 'waiting', %s, %s, %s, %s::uuid[], 0, 0, '[]'::jsonb, '[]'::jsonb, 0, %s::jsonb, now())
-        """, (room_id, user["sub"], body.topic, body.difficulty, len(questions), question_ids, json.dumps(questions)))
+             questions_snapshot, created_at, school_id)
+            VALUES (%s, %s, 'waiting', %s, %s, %s, %s::uuid[], 0, 0, '[]'::jsonb, '[]'::jsonb, 0, %s::jsonb, now(), %s)
+        """, (room_id, user["sub"], body.topic, body.difficulty, len(questions), question_ids, json.dumps(questions),
+              school["id"]))
         db.commit()
 
         return {"room_id": room_id, "role": "host", "question_ids": question_ids}

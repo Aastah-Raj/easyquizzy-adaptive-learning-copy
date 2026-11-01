@@ -6,6 +6,7 @@ from routers.auth import verify_token
 from admin_api_client import fetch_questions, normalize_question, is_usable
 from progress import award_xp
 from timeutil import today_ist
+from school_service import load_school, admin_failure
 import uuid
 import json
 import random
@@ -72,42 +73,39 @@ def _list_param(cur, table: str, column: str, values: list):
     return "%s::text[]", [str(v) for v in values]
 
 
-def _fetch_today_set(cur, today):
+def _fetch_today_set(cur, today, school_id):
     cur.execute("""
         SELECT id, set_date, question_ids, brief, categories
         FROM public.daily_gk_sets
-        WHERE set_date = %s
+        WHERE set_date = %s AND school_id = %s
         LIMIT 1
-    """, (today,))
+    """, (today, school_id))
     return cur.fetchone()
 
 
-def _collect_questions_for_today():
+def _collect_questions_for_today(school):
     """
     Returns up to DAILY_SET_SIZE raw questions (each with options carrying
-    is_correct and the explanation), taken from the approved question bank.
-    The seed (today's date) keeps the pick stable for the day.
+    is_correct and the explanation), taken from THIS SCHOOL's approved question bank
+    (the school's own Admin Console key). The seed (today's date + the school) keeps the pick stable for the day.
     """
-    seed = today_ist().isoformat()
+    api_key = school["api_key"]
+    seed = f"{today_ist().isoformat()}:{school['id']}"
     picked, seen = [], set()
     try:
         for subject, n in GK_MIX:
-            for q in fetch_questions(subject=subject, limit=n, seed=seed):
+            for q in fetch_questions(subject=subject, limit=n, seed=seed, api_key=api_key):
                 if q["id"] not in seen:
                     picked.append(q)
                     seen.add(q["id"])
 
         if len(picked) < DAILY_SET_SIZE:
-            for q in fetch_questions(limit=DAILY_SET_SIZE * 3, seed=seed):
+            for q in fetch_questions(limit=DAILY_SET_SIZE * 3, seed=seed, api_key=api_key):
                 if q["id"] not in seen and len(picked) < DAILY_SET_SIZE:
                     picked.append(q)
                     seen.add(q["id"])
     except Exception as e:
-        print(f"[gk] admin service not reachable: {e}")
-        raise HTTPException(
-            status_code=503,
-            detail="Questions service is waking up. Please try again in a minute.",
-        )
+        raise admin_failure(e, school)
 
     random.Random(seed).shuffle(picked)   # same order for everyone today
     return picked[:DAILY_SET_SIZE]
@@ -124,20 +122,24 @@ def _collect_questions_for_today():
 # fetch get the same questions, and the re-check under the lock makes sure only one set is saved.
 @router.get("/today")
 def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
+    school = load_school(db, user["sub"])      # the student's own school (400 if none chosen yet)
     cur = db.cursor()
     today = today_ist()
 
     try:
-        set_row = _fetch_today_set(cur, today)
+        set_row = _fetch_today_set(cur, today, school["id"])
         raw_questions = None
 
         if not set_row:
             db.commit()                                   # end the read transaction before the slow part
-            raw_questions = _collect_questions_for_today()
+            cur.close()
+            db.release()          # give the connection back to the pool while we wait for the Admin Console
+            raw_questions = _collect_questions_for_today(school)
+            cur = db.cursor()     # takes a fresh connection from the pool
 
             # short lock: only the "check again + save" step
-            cur.execute("SELECT pg_advisory_xact_lock(hashtext('daily_gk_build'))")
-            set_row = _fetch_today_set(cur, today)        # someone may have built it while we fetched
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"daily_gk_build:{school['id']}",))   # one lock per school
+            set_row = _fetch_today_set(cur, today, school["id"])   # someone may have built it while we fetched
 
         if not set_row:
             if not raw_questions:
@@ -176,9 +178,9 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
             cats_sql, cats_val = _list_param(cur, "daily_gk_sets", "categories", used_subjects)
 
             cur.execute(f"""
-                INSERT INTO public.daily_gk_sets (id, set_date, question_ids, brief, categories)
-                VALUES (%s, %s, {qids_sql}, %s, {cats_sql})
-            """, (new_set_id, today, qids_val, None, cats_val))
+                INSERT INTO public.daily_gk_sets (id, set_date, question_ids, brief, categories, school_id)
+                VALUES (%s, %s, {qids_sql}, %s, {cats_sql}, %s)
+            """, (new_set_id, today, qids_val, None, cats_val, school["id"]))
             db.commit()
 
             set_row = (new_set_id, today, new_question_ids, None, used_subjects)
@@ -256,9 +258,14 @@ def submit_gk(body: GKSubmitRequest, user=Depends(get_current_user), db=Depends(
 
     cur = db.cursor()
     try:
-        cur.execute("SELECT set_date, question_ids FROM public.daily_gk_sets WHERE id = %s", (body.set_id,))
+        cur.execute("SELECT set_date, question_ids, school_id FROM public.daily_gk_sets WHERE id = %s", (body.set_id,))
         set_row = cur.fetchone()
         if not set_row:
+            raise HTTPException(status_code=404, detail="Set not found")
+        # only the set of the student's OWN school can be played
+        cur.execute("SELECT school_id FROM public.profiles WHERE id = %s", (user["sub"],))
+        mine = cur.fetchone()
+        if not mine or mine[0] is None or str(mine[0]) != str(set_row[2]):
             raise HTTPException(status_code=404, detail="Set not found")
         if set_row[0] != today_ist():
             raise HTTPException(status_code=400, detail="This quiz is closed. Play today's Daily GK.")

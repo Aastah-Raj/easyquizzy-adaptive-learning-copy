@@ -1,136 +1,62 @@
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel, EmailStr
-import random
-import string
-import smtplib
-from email.mime.text import MIMEText
-from datetime import datetime, timedelta
-import os
-import bcrypt
-from database import get_db
-from dotenv import load_dotenv
+"""
+routers/password_reset.py - "forgot password" with a 6-digit code (same two endpoints as before).
 
-load_dotenv()
+What changed: emails are lower-cased; the new password gets the same checks as signup; the code comes
+from `secrets`, is stored hashed, expires after 10 minutes and allows 5 wrong guesses; "no account with
+this email" is no longer revealed; a successful reset also counts as email verification (the person
+just proved they own the mailbox).
+"""
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+import bcrypt
+
+from database import get_db
+from otp_service import issue_otp, verify_otp
+from routers.auth import check_password, norm_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-SMTP_EMAIL = os.getenv("SMTP_EMAIL")
-SMTP_APP_PASSWORD = os.getenv("SMTP_APP_PASSWORD")
 
-OTP_EXPIRE_MINUTES = 10
-
-
-# ─── Models ───────────────────────────────────────────────
 class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
+    email: str
+
 
 class ResetPasswordRequest(BaseModel):
-    email: EmailStr
+    email: str
     otp: str
     new_password: str
 
 
-# ─── Helper: create table if not exists ───────────────────
-def ensure_otp_table(db):
-    cur = db.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS public.password_reset_otps (
-            id SERIAL PRIMARY KEY,
-            email TEXT NOT NULL,
-            otp TEXT NOT NULL,
-            expires_at TIMESTAMP NOT NULL,
-            used BOOLEAN DEFAULT FALSE
-        )
-    """)
-    db.commit()
-    cur.close()
-
-
-# ─── Helper: send email ───────────────────────────────────
-def send_otp_email(to_email: str, otp: str):
-    if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
-        raise HTTPException(status_code=500, detail="Email service not configured")
-
-    subject = "EasyQuizzy - Password Reset OTP"
-    body = f"""
-Hi,
-
-Your OTP to reset your EasyQuizzy password is: {otp}
-
-This OTP is valid for {OTP_EXPIRE_MINUTES} minutes. If you didn't request this, please ignore this email.
-
-- EasyQuizzy Team
-"""
-    msg = MIMEText(body)
-    msg["Subject"] = subject
-    msg["From"] = SMTP_EMAIL
-    msg["To"] = to_email
-
-    try:
-        with smtplib.SMTP("smtp.gmail.com", 587) as server:
-            server.starttls()
-            server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
-            server.sendmail(SMTP_EMAIL, [to_email], msg.as_string())
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to send email: {str(e)}")
-
-
-# ─── Forgot Password: send OTP ────────────────────────────
 @router.post("/forgot-password")
 def forgot_password(body: ForgotPasswordRequest, db=Depends(get_db)):
-    ensure_otp_table(db)
-
+    email = norm_email(body.email)
     cur = db.cursor()
-    cur.execute("SELECT id FROM app_auth.users WHERE email = %s", (body.email,))
-    user = cur.fetchone()
-    if not user:
-        cur.close()
-        raise HTTPException(status_code=404, detail="No account found with this email")
-
-    otp = "".join(random.choices(string.digits, k=6))
-    expires_at = datetime.utcnow() + timedelta(minutes=OTP_EXPIRE_MINUTES)
-
-    cur.execute(
-        "INSERT INTO public.password_reset_otps (email, otp, expires_at) VALUES (%s, %s, %s)",
-        (body.email, otp, expires_at)
-    )
-    db.commit()
+    cur.execute("SELECT 1 FROM app_auth.users WHERE lower(email) = %s", (email,))
+    exists = cur.fetchone()
     cur.close()
+    if exists:
+        issue_otp(db, email, "reset")  # nothing is sent if a code went out less than a minute ago
+    # same answer whether or not the account exists
+    return {"message": "If an account exists for this email, an OTP has been sent."}
 
-    send_otp_email(body.email, otp)
 
-    return {"message": "OTP sent to your email"}
-
-
-# ─── Reset Password: verify OTP + set new password ────────
 @router.post("/reset-password")
 def reset_password(body: ResetPasswordRequest, db=Depends(get_db)):
+    email = norm_email(body.email)
+    new_password = check_password(body.new_password)
+    verify_otp(db, email, "reset", body.otp)
+
+    hashed = bcrypt.hashpw(new_password.encode(), bcrypt.gensalt()).decode()
     cur = db.cursor()
-    cur.execute("""
-        SELECT id, expires_at, used FROM public.password_reset_otps
-        WHERE email = %s AND otp = %s
-        ORDER BY id DESC LIMIT 1
-    """, (body.email, body.otp))
-    row = cur.fetchone()
-
-    if not row:
+    cur.execute(
+        "UPDATE app_auth.users SET password_hash = %s, email_verified = true, "
+        "email_verified_at = coalesce(email_verified_at, now()) WHERE lower(email) = %s",
+        (hashed, email),
+    )
+    if cur.rowcount == 0:
+        db.rollback()
         cur.close()
-        raise HTTPException(status_code=400, detail="Invalid OTP")
-
-    otp_id, expires_at, used = row
-
-    if used:
-        cur.close()
-        raise HTTPException(status_code=400, detail="OTP already used")
-
-    if datetime.utcnow() > expires_at:
-        cur.close()
-        raise HTTPException(status_code=400, detail="OTP expired")
-
-    hashed = bcrypt.hashpw(body.new_password.encode(), bcrypt.gensalt()).decode()
-    cur.execute("UPDATE app_auth.users SET password_hash = %s WHERE email = %s", (hashed, body.email))
-    cur.execute("UPDATE public.password_reset_otps SET used = TRUE WHERE id = %s", (otp_id,))
+        raise HTTPException(status_code=400, detail="Invalid or expired code. Please request a new one.")
     db.commit()
     cur.close()
-
     return {"message": "Password reset successfully"}
