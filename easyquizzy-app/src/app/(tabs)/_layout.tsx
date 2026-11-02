@@ -5,10 +5,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../hooks/useAuth';
 
 export default function TabsLayout() {
-  const { user, loading } = useAuth();
+  const { route } = useAuth();
   const insets = useSafeAreaInsets();
 
-  if (loading) {
+  // Still reading the phone / asking the server
+  if (route === 'wait') {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
         <ActivityIndicator size="large" color="#6366f1" />
@@ -16,8 +17,11 @@ export default function TabsLayout() {
     );
   }
 
-  if (!user) {
-    return <Redirect href={'/auth' as any} />;
+  // The tabs are only for a signed-in student WITH a school who finished onboarding. Where else to go is decided in ONE
+  // place (nextRoute in hooks/useAuth.ts). "unreachable" (a login token but no answer from the server) goes to the
+  // entry screen, which shows "Can't reach the server": the person is NOT sent to the login page.
+  if (route !== '/(tabs)') {
+    return <Redirect href={(route === 'unreachable' ? '/' : route) as any} />;
   }
 
   return (

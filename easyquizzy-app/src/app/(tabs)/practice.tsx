@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { BookOpen, Sparkles, Zap } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { getToken, quizApi } from '../../lib/api';
+import { ApiError, getToken, isSchoolRequiredError, quizApi } from '../../lib/api';
 
 type CatalogItem = { code: string; name: string; count: number };
 type CatalogChapter = CatalogItem & { subject_code: string | null; grades: string[] };
@@ -24,6 +24,13 @@ const PRESETS = [
   { key: 'exam', title: 'Mock exam 30', desc: '30 questions · 25 min', n: 30, secs: 1500 },
 ];
 
+// A "Try again" button makes sense when the server was asleep / not reachable (503, 504, no network, timeout).
+// NOT for 502 ("questions are not set up for your school"), 403 (school not active) or 429 (too many attempts):
+// those texts are shown as the server wrote them.
+function isRetryable(e: unknown): boolean {
+  return e instanceof ApiError && (e.kind === 'network' || e.kind === 'timeout' || e.status === 503 || e.status === 504);
+}
+
 export default function Practice() {
   const router = useRouter();
   const [subject, setSubject] = useState<string | null>(null);   // subject code, e.g. HISTORY
@@ -32,13 +39,19 @@ export default function Practice() {
   const [busy, setBusy] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [catalogError, setCatalogError] = useState('');  // the server's own text (403, 502, 503, 429), '' = use the default
 
   function loadCatalog() {
     setCatalogState('loading');
+    setCatalogError('');
     quizApi
       .catalog()
       .then((c: Catalog) => { setCatalog(c); setCatalogState('ready'); })
-      .catch(() => setCatalogState('error'));
+      .catch((err: unknown) => {
+        // "Please choose your school first." is handled once for the whole app (the school screen opens): no error text here
+        if (err instanceof ApiError && err.kind === 'http' && !isSchoolRequiredError(err)) setCatalogError(err.message);
+        setCatalogState('error');
+      });
   }
   useEffect(() => { loadCatalog(); }, []);
 
@@ -75,7 +88,15 @@ export default function Practice() {
       if (!data?.attempt?.id) throw new Error('Could not start exam');
       router.replace(`/exam/${data.attempt.id}?data=${encodeURIComponent(JSON.stringify(data))}` as any);
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      if (isSchoolRequiredError(err)) return; // the root layout opens the school code screen
+      // 403 / 502 / 503 / 429: the server's text as it is. Only a sleeping or unreachable server gets "Try again".
+      Alert.alert(
+        'Error',
+        err.message,
+        isRetryable(err)
+          ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Try again', onPress: () => { void start(preset); } }]
+          : undefined
+      );
     } finally {
       setBusy(null);
     }
@@ -103,7 +124,9 @@ export default function Practice() {
         )}
         {catalogState === 'error' && (
           <View style={styles.statusRow}>
-            <Text style={styles.statusText}>Could not load subjects. You can still practice "All".</Text>
+            <Text style={styles.statusText}>
+              {catalogError || 'Could not load subjects. You can still practice "All".'}
+            </Text>
             <TouchableOpacity onPress={loadCatalog}><Text style={styles.retry}>Retry</Text></TouchableOpacity>
           </View>
         )}

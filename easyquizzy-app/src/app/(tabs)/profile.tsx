@@ -2,7 +2,8 @@ import { useRouter } from 'expo-router';
 import { Crown, Flame, LogOut, Trophy, Zap } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { HistorySection } from '../../components/history-section';
+// import { HistorySection } from '../../components/history-section';
+import HistorySection from '../../components/history-section';
 import { useAuth } from '../../hooks/useAuth';
 import { profileApi, statsApi } from '../../lib/api';
 
@@ -41,7 +42,16 @@ export default function Profile() {
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Profile</Text>
-        <Text style={styles.email}>{user?.email ?? 'Guest'}</Text>
+        <Text style={styles.email}>{user?.email ?? ''}</Text>
+
+        {/* The student's school (set once with the school code; it can not be changed) */}
+        {user?.school_name ? (
+          <View style={styles.schoolCard}>
+            <Text style={styles.schoolLabel}>Your school</Text>
+            <Text style={styles.schoolName}>{user.school_name}</Text>
+            <Text style={styles.schoolNote}>Your school can not be changed.</Text>
+          </View>
+        ) : null}
 
         <View style={styles.statsRow}>
           <StatCard icon={<Zap size={20} color="#6366f1" />} label="XP" value={stats?.xp ?? 0} />
@@ -66,8 +76,10 @@ export default function Profile() {
           )}
         </View>
 
-        {/* History of finished tests (saved on the server, still there after logout/login) */}
-        <HistorySection isGuest={!!user?.is_guest} />
+        {/* History of finished tests (saved on the server, still there after logout/login).
+            There are no guest accounts any more, so isGuest is always false. */}
+        {/* <HistorySection isGuest={false} /> */}
+        <HistorySection />
 
         <View style={styles.card}>
           <Text style={styles.label}>Display name</Text>
@@ -111,6 +123,10 @@ const styles = StyleSheet.create({
   content: { padding: 20, paddingBottom: 40 },
   title: { fontSize: 24, fontWeight: '800', color: '#1e293b', marginBottom: 4 },
   email: { fontSize: 14, color: '#64748b', marginBottom: 8 },
+  schoolCard: { backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#c7d2fe', borderRadius: 14, padding: 14, marginBottom: 16 },
+  schoolLabel: { fontSize: 11, fontWeight: '700', color: '#6366f1', marginBottom: 2 },
+  schoolName: { fontSize: 16, fontWeight: '700', color: '#1e293b' },
+  schoolNote: { fontSize: 12, color: '#64748b', marginTop: 4 },
   statsRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
   statCard: { flex: 1, backgroundColor: '#fff', borderRadius: 16, padding: 14, alignItems: 'center', gap: 4, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   statValue: { fontSize: 20, fontWeight: '800', color: '#1e293b' },

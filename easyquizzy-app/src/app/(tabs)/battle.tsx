@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { Check, ChevronDown, Swords } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { battleApi, quizApi } from '../../lib/api';
+import { ApiError, battleApi, isSchoolRequiredError, quizApi } from '../../lib/api';
 
 type CatalogItem = { code: string; name: string; count: number };
 type Catalog = { subjects: CatalogItem[] };
@@ -25,6 +25,12 @@ const DIFFICULTIES: Option[] = [
 ];
 const QUESTION_COUNTS: Option[] = [3, 5, 7, 10].map(n => ({ value: String(n), label: String(n) }));
 
+// A "Try again" button makes sense when the server was asleep / not reachable (503, 504, no network, timeout).
+// NOT for 502 ("not set up for your school"), 403 (school not active) or 429 (too many attempts): shown as the server wrote them.
+function isRetryable(e: unknown): boolean {
+  return e instanceof ApiError && (e.kind === 'network' || e.kind === 'timeout' || e.status === 503 || e.status === 504);
+}
+
 export default function Battle() {
   const router = useRouter();
   const [topic, setTopic] = useState<string>(ANY_SUBJECT);   // subject CODE, e.g. HISTORY
@@ -33,13 +39,19 @@ export default function Battle() {
   const [busy, setBusy] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [catalogError, setCatalogError] = useState('');  // the server's own text (403, 502, 503, 429), '' = use the default
 
   function loadCatalog() {
     setCatalogState('loading');
+    setCatalogError('');
     quizApi
       .catalog()
       .then((c: Catalog) => { setCatalog(c); setCatalogState('ready'); })
-      .catch(() => setCatalogState('error'));
+      .catch((err: unknown) => {
+        // "Please choose your school first." is handled once for the whole app (the school screen opens): no error text here
+        if (err instanceof ApiError && err.kind === 'http' && !isSchoolRequiredError(err)) setCatalogError(err.message);
+        setCatalogState('error');
+      });
   }
   useEffect(() => { loadCatalog(); }, []);
 
@@ -58,7 +70,15 @@ export default function Battle() {
       if (!data?.room_id) throw new Error('Could not create the match');
       router.push(`/battle-room/${data.room_id}` as any);
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      if (isSchoolRequiredError(err)) return; // the root layout opens the school code screen
+      // 403 / 502 / 503 / 429: the server's text as it is. Only a sleeping or unreachable server gets "Try again".
+      Alert.alert(
+        'Error',
+        err.message,
+        isRetryable(err)
+          ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Try again', onPress: () => { void findMatch(); } }]
+          : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -85,7 +105,9 @@ export default function Battle() {
           )}
           {catalogState === 'error' && (
             <View style={styles.statusRow}>
-              <Text style={styles.statusText}>Could not load subjects. "Any subject" still works.</Text>
+              <Text style={styles.statusText}>
+                {catalogError || 'Could not load subjects. "Any subject" still works.'}
+              </Text>
               <TouchableOpacity onPress={loadCatalog}><Text style={styles.retry}>Retry</Text></TouchableOpacity>
             </View>
           )}
@@ -105,7 +127,8 @@ export default function Battle() {
           </Text>
         )}
 
-        <Text style={styles.hint}>We'll match you with the next quizzer queueing for the same subject & level.</Text>
+        <Text style={styles.schoolHint}>You play against students of your school.</Text>
+        <Text style={styles.hintTight}>We'll match you with the next quizzer queueing for the same subject & level.</Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -183,5 +206,6 @@ const styles = StyleSheet.create({
   findBtnDisabled: { backgroundColor: '#c7d2fe' },
   findBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
   waitNote: { textAlign: 'center', color: '#64748b', fontSize: 12, marginTop: 12 },
-  hint: { textAlign: 'center', color: '#94a3b8', fontSize: 12, marginTop: 16 },
+  schoolHint: { textAlign: 'center', color: '#6366f1', fontSize: 12, fontWeight: '600', marginTop: 16 },
+  hintTight: { textAlign: 'center', color: '#94a3b8', fontSize: 12, marginTop: 6 },
 });

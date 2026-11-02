@@ -22,8 +22,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.futureprofiling12.easyquizzyapp",
-      "usesCleartextTraffic": true
+      "package": "com.futureprofiling12.easyquizzyapp"
     },
     "web": {
       "output": "static",
@@ -38,7 +37,9 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
-      ]
+      ],
+      "@react-native-google-signin/google-signin",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

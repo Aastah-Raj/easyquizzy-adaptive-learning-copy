@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../../hooks/useAuth';
-import { gkApi } from '../../lib/api';
+import { ApiError, gkApi, isSchoolRequiredError } from '../../lib/api';
 
 // correct_index / explanation are NOT sent before you submit (so nobody can read the answers
 // from the network). They arrive in the submit response (or with the questions if you already played).
@@ -10,9 +10,16 @@ type ReviewItem = { question_id: string; correct_index: number; explanation: str
 type NewBadge = { code: string; name: string; description?: string; icon?: string };
 type DailySet = { id: string; set_date: string; brief: string | null };
 
+// A "Try again" button makes sense when the server was asleep / not reachable (503, 504, no network, timeout).
+// NOT for 502 ("not set up for your school"), 403 (school not active) or 429 (too many attempts): shown as the server wrote them.
+function isRetryable(e: unknown): boolean {
+  return e instanceof ApiError && (e.kind === 'network' || e.kind === 'timeout' || e.status === 503 || e.status === 504);
+}
+
 export default function GK() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');   // the server's text (403, 502, 503, 429...), '' = no error
   const [set, setSet] = useState<DailySet | null>(null);
   const [questions, setQuestions] = useState<GKQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -24,8 +31,10 @@ export default function GK() {
   const [newBadges, setNewBadges] = useState<NewBadge[]>([]);
   const [showBadges, setShowBadges] = useState(false);
 
+  // Daily GK is the student's school's own set (one per school per day); the call itself did not change.
   async function load() {
     setLoading(true);
+    setLoadError('');
     try {
       const data = await gkApi.getToday();
       setSet(data.set ?? null);
@@ -37,9 +46,13 @@ export default function GK() {
         for (const a of data.previous_attempt.answers ?? []) ansMap[a.question_id] = a.selected_index;
         setAnswers(ansMap);
       }
-    } catch {
+    } catch (err: unknown) {
       setSet(null);
       setQuestions([]);
+      // "Please choose your school first." is handled once for the whole app (the school screen opens): no error text here
+      if (!isSchoolRequiredError(err)) {
+        setLoadError(err instanceof Error ? err.message : 'Could not load the quiz. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -70,7 +83,15 @@ export default function GK() {
         Alert.alert('🎉 Done!', `+${data.xp_earned} XP earned!`);
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      if (isSchoolRequiredError(err)) return; // the root layout opens the school code screen
+      // 403 / 502 / 503 / 429: the server's text as it is. Only a sleeping or unreachable server gets "Try again".
+      Alert.alert(
+        'Error',
+        err.message,
+        isRetryable(err)
+          ? [{ text: 'Cancel', style: 'cancel' }, { text: 'Try again', onPress: () => { void submit(); } }]
+          : undefined
+      );
     } finally {
       setSubmitting(false);
     }
@@ -106,7 +127,14 @@ export default function GK() {
         <Text style={styles.title}>Daily GK</Text>
         <Text style={styles.subtitle}>{set ? new Date(set.set_date).toDateString() : 'No quiz yet'}</Text>
 
-        {!set || questions.length === 0 ? (
+        {loadError ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{loadError}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={load}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : !set || questions.length === 0 ? (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>No GK quiz available yet. Check back soon!</Text>
           </View>
@@ -180,6 +208,10 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, color: '#64748b', marginBottom: 20 },
   empty: { padding: 40, alignItems: 'center' },
   emptyText: { color: '#94a3b8', textAlign: 'center' },
+  errorBox: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 12, padding: 14, alignItems: 'center' },
+  errorText: { color: '#dc2626', fontSize: 13, fontWeight: '500', textAlign: 'center' },
+  retryBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 28, marginTop: 12 },
+  retryBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   brief: { backgroundColor: '#6366f1', borderRadius: 16, padding: 16, marginBottom: 16 },
   briefTitle: { color: '#c7d2fe', fontSize: 11, fontWeight: '700', marginBottom: 6 },
   briefText: { color: '#fff', fontSize: 14, lineHeight: 20 },

@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { patchUser } from '../hooks/useAuth';
 import { profileApi } from '../lib/api';
 
 const EXAMS = ['UPSC', 'SSC', 'Banking', 'CAT', 'GRE', 'GMAT', 'JEE', 'NEET', 'Coding interviews', 'GK'];
@@ -24,6 +25,9 @@ export default function Onboarding() {
     setBusy(true);
     try {
       await profileApi.onboard(exams, uiMode);
+      // the whole app knows at once that onboarding is done (otherwise Home could still see the old
+      // "not onboarded" user for a few seconds and send the student back here)
+      await patchUser({ onboarded: true, target_exams: exams, ui_mode: uiMode });
       router.replace('/(tabs)' as any);
     } catch (err: any) {
       alert(err.message);
