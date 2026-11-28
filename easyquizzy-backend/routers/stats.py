@@ -31,23 +31,52 @@ def get_stats(user=Depends(get_current_user), db=Depends(get_db)):
     }
 
 # ─── Get Entitlements ─────────────────────────────────────
+# NEW (school plan): a student whose SCHOOL has paid (schools.paid_until in the future, school switched on) gets
+# tier "premium" for as long as the school's plan lasts. Nothing is written to user_entitlements: the answer is
+# worked out here every time, so a student who joins later is covered at once and nobody has to be switched off
+# when the plan ends (the answer just goes back to what the student's own row says).
+#   * a student who is already "pro" / "premium" on his own keeps that tier
+#   * premium_until becomes the later of his own date and the school's date
+#   * exam_passes / ai_credits / streak_freezes stay the student's own
+# "via_school" is new and extra: true when the premium tier comes from the school.
 @router.get("/entitlements")
 def get_entitlements(user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
     cur.execute("""
-        SELECT tier, exam_passes, ai_credits, streak_freezes, premium_until
-        FROM public.user_entitlements WHERE user_id = %s
+        SELECT e.tier, e.exam_passes, e.ai_credits, e.streak_freezes, e.premium_until,
+               (s.paid_until IS NOT NULL AND s.paid_until > now()) AS school_paid,
+               s.paid_until
+        FROM public.profiles p
+        LEFT JOIN public.user_entitlements e ON e.user_id = p.id
+        LEFT JOIN public.schools s ON s.id = p.school_id AND s.is_active
+        WHERE p.id = %s
     """, (user["sub"],))
     row = cur.fetchone()
     cur.close()
 
     if not row:
-        return {"tier": "free", "exam_passes": [], "ai_credits": 0, "streak_freezes": 0, "premium_until": None}
+        return {"tier": "free", "exam_passes": [], "ai_credits": 0, "streak_freezes": 0, "premium_until": None,
+                "via_school": False}
+
+    tier = row[0] or "free"
+    premium_until = row[4]
+    via_school = False
+    if row[5]:                                   # the school's plan is running
+        school_until = row[6]
+        if tier == "free":
+            tier = "premium"
+            via_school = True
+        try:
+            if premium_until is None or school_until > premium_until:
+                premium_until = school_until
+        except TypeError:                        # an own date of another type: show the school's date
+            premium_until = school_until
 
     return {
-        "tier": row[0], "exam_passes": row[1] or [],
-        "ai_credits": row[2], "streak_freezes": row[3],
-        "premium_until": str(row[4]) if row[4] else None
+        "tier": tier, "exam_passes": row[1] or [],
+        "ai_credits": row[2] or 0, "streak_freezes": row[3] or 0,
+        "premium_until": str(premium_until) if premium_until else None,
+        "via_school": via_school,
     }
 
 # ─── Leaderboard ──────────────────────────────────────────
