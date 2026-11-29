@@ -40,6 +40,12 @@ Exams: the key needs the scopes read:assessments and read:answers.
     fetch_assessment_paper(id, hash)     the exam's questions WITH correct answers. Cached for 2 minutes and only while
                                          the paper's hash is the same, and only ONE request goes to the Admin Console even
                                          if 200 students start at the same moment.
+
+CURRENT AFFAIRS (new): fetch_questions() has two more optional filters, `kind` ("current_affairs" or "evergreen") and
+`max_age_days`. Every question now also carries `kind`, `as_of` and `source_name` (normalize_question keeps them). The
+Admin Console stops listing a current-affairs question after its valid_until date, so nothing has to be cleaned up here.
+An OLDER Admin Console ignores these filters and does not send `kind`: callers that need current affairs must therefore
+check q.get("kind") themselves (gk.py does).
 """
 
 import hashlib
@@ -235,7 +241,8 @@ def warm_up_admin_console(force: bool = False) -> bool:
 
 def fetch_questions(topic: str = None, difficulty: int = None, limit: int = 10,
                     subject: str = None, grade: str = None, chapter: str = None,
-                    qtype: str = None, seed: str = None, api_key: str = None):
+                    qtype: str = None, seed: str = None, api_key: str = None,
+                    kind: str = None, max_age_days: int = None):
     """
     GET /api/public/v1/questions
     include_answers=true so each option carries is_correct and the question
@@ -250,10 +257,12 @@ def fetch_questions(topic: str = None, difficulty: int = None, limit: int = 10,
         qtype    default on the admin side is single-answer types only
         seed     same seed -> same order (used so Daily GK is stable for a day)
         api_key  the key of the student's school (required: there is no default key)
+        kind     NEW: "current_affairs" (only news questions) or "evergreen" (everything else); default both
+        max_age_days  NEW: only questions whose as_of / created date is at most this many days old
 
     Returns a list of dicts shaped like:
         {id, qtype, stem, difficulty, bloom_level, explanation,
-         subject, subject_code, grades, chapter,
+         subject, subject_code, grades, chapter, kind, as_of, source_name,
          options: [{id, label, content, is_correct}, ...]}
 
     Raises on failure - callers should catch and turn it into an
@@ -263,12 +272,14 @@ def fetch_questions(topic: str = None, difficulty: int = None, limit: int = 10,
 
     params = {"limit": limit, "include_answers": "true"}
     for k, value in (("topic", topic), ("subject", subject), ("grade", grade),
-                     ("chapter", chapter), ("qtype", qtype), ("seed", seed)):
+                     ("chapter", chapter), ("qtype", qtype), ("seed", seed), ("kind", kind)):
         if value:
             params[k] = value
     if difficulty is not None:
         params["difficulty_min"] = difficulty
         params["difficulty_max"] = difficulty
+    if max_age_days is not None:
+        params["max_age_days"] = max_age_days
 
     resp = _request_with_retry(
         "GET",
@@ -439,6 +450,10 @@ def normalize_question(q: dict) -> dict:
         "subject_code": q.get("subject_code"),
         "chapter": q.get("chapter"),
         "grades": q.get("grades") or [],
+        # NEW: current affairs (an older Admin Console does not send these: kind is then None = evergreen)
+        "kind": q.get("kind"),
+        "as_of": q.get("as_of"),
+        "source_name": q.get("source_name"),
     }
 
 

@@ -19,6 +19,15 @@ DAILY_SET_SIZE = 10
 # (no AI generation here any more). 2 questions from each subject below = 10.
 GK_MIX = [("GK", 2), ("GEOGRAPHY", 2), ("HISTORY", 2), ("SCIENCE", 2), ("POLITY", 2)]
 
+# NEW: CURRENT AFFAIRS. Up to CURRENT_AFFAIRS_COUNT of the 10 questions are current-affairs questions (approved by a
+# person in the Admin Console, made from a news source, not older than CURRENT_AFFAIRS_MAX_AGE_DAYS and not past their
+# valid_until date). The other questions come from GK_MIX as before. If there are no current-affairs questions (or the
+# Admin Console is an older version without them) Daily GK is exactly what it was: 10 questions from GK_MIX.
+# Set CURRENT_AFFAIRS_COUNT = 0 to switch this off.
+CURRENT_AFFAIRS_COUNT = 2
+CURRENT_AFFAIRS_MAX_AGE_DAYS = 30
+CURRENT_AFFAIRS_CATEGORY = "Current Affairs"      # the label the student sees on those questions
+
 
 def get_current_user(authorization: str = Header(...)):
     token = authorization.replace("Bearer ", "")
@@ -83,29 +92,84 @@ def _fetch_today_set(cur, today, school_id):
     return cur.fetchone()
 
 
+# ─── NEW: current affairs helpers ─────────────────────────────
+def _collect_current_affairs(api_key, seed, seen):
+    """Up to CURRENT_AFFAIRS_COUNT usable current-affairs questions that are not older than
+    CURRENT_AFFAIRS_MAX_AGE_DAYS. NEVER raises: if anything goes wrong (Admin Console error, an older Admin Console
+    that does not know current affairs) today's Daily GK simply has none and is filled from GK_MIX as before."""
+    if CURRENT_AFFAIRS_COUNT <= 0:
+        return []
+    try:
+        got = fetch_questions(kind="current_affairs", max_age_days=CURRENT_AFFAIRS_MAX_AGE_DAYS,
+                              limit=CURRENT_AFFAIRS_COUNT * 3, seed=seed, api_key=api_key)
+    except Exception as e:
+        print(f"[gk] current affairs skipped: {e}")
+        return []
+
+    out = []
+    for q in got:
+        # an older Admin Console ignores the kind filter and sends no "kind": such a question is NOT current affairs
+        if q.get("kind") != "current_affairs" or q["id"] in seen:
+            continue
+        if not is_usable(normalize_question(q)):
+            continue
+        out.append(q)
+        seen.add(q["id"])
+        if len(out) >= CURRENT_AFFAIRS_COUNT:
+            break
+    return out
+
+
+def _with_source(explanation, norm):
+    """The explanation of a current-affairs question ends with its source (only shown after the student has played)."""
+    src = (norm.get("source_name") or "").strip()
+    when = (norm.get("as_of") or "").strip()
+    if not src and not when:
+        return explanation
+    line = "Source: " + (src or "news") + (f" (as of {when})" if when else "")
+    return f"{explanation}\n\n{line}" if explanation else line
+
+
 def _collect_questions_for_today(school):
     """
     Returns up to DAILY_SET_SIZE raw questions (each with options carrying
     is_correct and the explanation), taken from THIS SCHOOL's approved question bank
     (the school's own Admin Console key). The seed (today's date + the school) keeps the pick stable for the day.
+
+    NEW: up to CURRENT_AFFAIRS_COUNT of them are current-affairs questions; the rest are the GK_MIX questions
+    (picked one subject after the other, so a smaller number still spreads over the subjects).
     """
     api_key = school["api_key"]
     seed = f"{today_ist().isoformat()}:{school['id']}"
     picked, seen = [], set()
     try:
+        # evergreen questions: kind="evergreen" keeps news questions out of this part (an older Admin Console ignores it)
+        pools = []
         for subject, n in GK_MIX:
-            for q in fetch_questions(subject=subject, limit=n, seed=seed, api_key=api_key):
-                if q["id"] not in seen:
-                    picked.append(q)
-                    seen.add(q["id"])
+            got = fetch_questions(subject=subject, limit=n, seed=seed, api_key=api_key, kind="evergreen")
+            pools.append([q for q in got if q.get("kind") != "current_affairs"])
+        order = list(range(len(pools)))
+        random.Random(seed).shuffle(order)               # which subject goes first changes from day to day
+        while any(pools) and len(picked) < DAILY_SET_SIZE:
+            for idx in order:
+                if pools[idx] and len(picked) < DAILY_SET_SIZE:
+                    q = pools[idx].pop(0)
+                    if q["id"] not in seen:
+                        picked.append(q)
+                        seen.add(q["id"])
 
         if len(picked) < DAILY_SET_SIZE:
-            for q in fetch_questions(limit=DAILY_SET_SIZE * 3, seed=seed, api_key=api_key):
-                if q["id"] not in seen and len(picked) < DAILY_SET_SIZE:
+            for q in fetch_questions(limit=DAILY_SET_SIZE * 3, seed=seed, api_key=api_key, kind="evergreen"):
+                if q.get("kind") != "current_affairs" and q["id"] not in seen and len(picked) < DAILY_SET_SIZE:
                     picked.append(q)
                     seen.add(q["id"])
     except Exception as e:
         raise admin_failure(e, school)
+
+    # NEW: make room for today's current-affairs questions (the last evergreen picks give way)
+    current = _collect_current_affairs(api_key, seed, seen)
+    if current:
+        picked = picked[:DAILY_SET_SIZE - len(current)] + current
 
     random.Random(seed).shuffle(picked)   # same order for everyone today
     return picked[:DAILY_SET_SIZE]
@@ -158,6 +222,11 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
                     continue
 
                 subject_name = norm.get("subject") or "GK"
+                explanation = norm["explanation"]
+                if norm.get("kind") == "current_affairs":
+                    # NEW: shown to the student as its own category, and the explanation ends with the source
+                    subject_name = CURRENT_AFFAIRS_CATEGORY
+                    explanation = _with_source(explanation, norm)
                 if subject_name not in used_subjects:
                     used_subjects.append(subject_name)
 
@@ -166,7 +235,7 @@ def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
                     INSERT INTO public.gk_questions (id, question, options, correct_index, explanation, category)
                     VALUES (%s, %s, %s::jsonb, %s, %s, %s)
                 """, (q_id, norm["question"], json.dumps(norm["options"]),
-                      norm["correct_index"], norm["explanation"], subject_name))
+                      norm["correct_index"], explanation, subject_name))
                 new_question_ids.append(q_id)
 
             if not new_question_ids:
