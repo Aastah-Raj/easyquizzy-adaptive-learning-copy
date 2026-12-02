@@ -19,6 +19,7 @@ import time
 
 from database import acquire, release
 from school_billing import SCHOOL_BILLING_STEPS
+from student_billing import STUDENT_BILLING_STEPS
 
 log = logging.getLogger("migrations")
 
@@ -109,7 +110,7 @@ _STEPS = [
     # "CREATE UNIQUE INDEX IF NOT EXISTS daily_gk_sets_school_date_uidx ON public.daily_gk_sets (school_id, set_date)",
 # ]
     "CREATE UNIQUE INDEX IF NOT EXISTS daily_gk_sets_school_date_uidx ON public.daily_gk_sets (school_id, set_date)",
-] + SCHOOL_BILLING_STEPS
+] + SCHOOL_BILLING_STEPS + STUDENT_BILLING_STEPS
 
 # One email = one account, regardless of upper/lower case. If old data already has two accounts that
 # differ only by case (Test@x.com / test@x.com) this index cannot be built; that is only logged.
