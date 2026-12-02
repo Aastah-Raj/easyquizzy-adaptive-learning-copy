@@ -554,7 +554,22 @@ export const battleApi = {
     apiFetch("/battle/cancel", { method: "POST", body: JSON.stringify({ room_id }) }),
 };
 
-// ─── Billing APIs (public) ─────────────────────────────────
+// ─── Billing APIs ───────────────────────────────────────────
 export const billingApi = {
   getPlans: () => apiFetch("/billing/plans"),
+
+  // Student in-app payment (Razorpay order, not an autopay subscription - see easyquizzy-backend's
+  // student_billing.py). Requires auth.
+  createOrder: (planCode: string) =>
+    apiFetch("/billing/razorpay/order", { method: "POST", body: JSON.stringify({ plan_code: planCode }) }),
+
+  verifyPayment: (razorpayOrderId: string, razorpayPaymentId: string, razorpaySignature: string) =>
+    apiFetch("/billing/razorpay/verify", {
+      method: "POST",
+      body: JSON.stringify({
+        razorpay_order_id: razorpayOrderId,
+        razorpay_payment_id: razorpayPaymentId,
+        razorpay_signature: razorpaySignature,
+      }),
+    }),
 };

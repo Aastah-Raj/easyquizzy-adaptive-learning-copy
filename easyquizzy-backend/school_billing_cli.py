@@ -85,7 +85,9 @@ def create_payment_link(school_id: str, school_name: str, amount_paise: int, mon
         "notify": {"sms": False, "email": False},
         "reminder_enable": False,
         # The webhook reads these notes. Only this tool writes them.
-        "notes": {"school_id": school_id, "school_name": school_name[:100], "months": str(months)},
+        # "app" tags it as ours in the Razorpay dashboard (the same account is also used by another
+        # project) - the webhook itself still keys off "school_id", not "app".
+        "notes": {"app": "easyquizzy", "school_id": school_id, "school_name": school_name[:100], "months": str(months)},
     }
     r = httpx.post("https://api.razorpay.com/v1/payment_links", json=payload, auth=(key_id, key_secret), timeout=30)
     if r.status_code >= 400:

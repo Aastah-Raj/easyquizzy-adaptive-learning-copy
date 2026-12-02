@@ -11,7 +11,8 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { billingApi } from '../lib/api';
+import RazorpayCheckout from 'react-native-razorpay';
+import { billingApi, getUser } from '../lib/api';
 
 type Kind = 'subscription' | 'one_time' | 'credits';
 
@@ -30,6 +31,7 @@ export default function Pricing() {
   const [plans, setPlans] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Kind>('subscription');
+  const [purchasingId, setPurchasingId] = useState<string | null>(null);
 
   useEffect(() => {
     billingApi
@@ -40,6 +42,36 @@ export default function Pricing() {
   }, []);
 
   const filtered = plans.filter(p => p.kind === tab);
+
+  async function handleBuy(plan: any) {
+    if (purchasingId) return;
+    setPurchasingId(plan.id);
+    try {
+      const order = await billingApi.createOrder(plan.code);
+      const user = await getUser();
+      const result = await RazorpayCheckout.open({
+        key: order.key_id,
+        order_id: order.order_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'EasyQuizzy',
+        description: plan.name,
+        prefill: { email: user?.email, name: user?.display_name ?? user?.name },
+        theme: { color: '#6366f1' },
+      });
+      await billingApi.verifyPayment(result.razorpay_order_id, result.razorpay_payment_id, result.razorpay_signature);
+      Alert.alert('Payment successful', `${plan.name} is now active on your account.`);
+    } catch (err: any) {
+      // RazorpayCheckout.open() rejects with {code, description} (not an Error) when the user
+      // cancels the checkout - that is not a real failure, so it is not shown as one.
+      const description = err?.description || err?.message || '';
+      if (!/cancel/i.test(description)) {
+        Alert.alert('Payment failed', description || 'Something went wrong. Please try again.');
+      }
+    } finally {
+      setPurchasingId(null);
+    }
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -101,10 +133,15 @@ export default function Pricing() {
                 )}
 
                 <TouchableOpacity
-                  style={styles.actionBtn}
-                  onPress={() => Alert.alert('Coming soon', 'Payment integration is coming soon!')}
+                  style={[styles.actionBtn, purchasingId === p.id && styles.actionBtnDisabled]}
+                  disabled={purchasingId !== null}
+                  onPress={() => handleBuy(p)}
                 >
-                  <Text style={styles.actionBtnText}>{p.kind === 'subscription' ? 'Subscribe' : 'Buy'}</Text>
+                  {purchasingId === p.id ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={styles.actionBtnText}>{p.kind === 'subscription' ? 'Subscribe' : 'Buy'}</Text>
+                  )}
                 </TouchableOpacity>
               </View>
             );
@@ -140,5 +177,6 @@ const styles = StyleSheet.create({
   featureRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   featureText: { fontSize: 13, color: '#334155' },
   actionBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginTop: 14 },
+  actionBtnDisabled: { opacity: 0.7 },
   actionBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });

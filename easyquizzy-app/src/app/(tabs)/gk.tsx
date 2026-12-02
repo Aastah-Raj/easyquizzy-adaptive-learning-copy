@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SpeakerButton } from '../../components/speaker-button';
 import { useAuth } from '../../hooks/useAuth';
 import { ApiError, gkApi, isSchoolRequiredError } from '../../lib/api';
 
@@ -160,7 +161,10 @@ export default function GK() {
               return (
                 <View key={q.id} style={styles.qCard}>
                   <Text style={styles.qCategory}>{q.category} · Q{i + 1}</Text>
-                  <Text style={styles.qText}>{q.question}</Text>
+                  <View style={styles.qRow}>
+                    <Text style={[styles.qText, styles.qTextFlex]}>{q.question}</Text>
+                    <SpeakerButton text={q.question} />
+                  </View>
                   {q.options.map((opt, idx) => {
                     const isSel = selected === idx;
                     const known = submitted && q.correct_index !== undefined;
@@ -178,7 +182,10 @@ export default function GK() {
                     );
                   })}
                   {submitted && q.explanation && (
-                    <Text style={styles.explanation}>💡 {q.explanation}</Text>
+                    <View style={styles.qRow}>
+                      <Text style={[styles.explanation, styles.qTextFlex]}>💡 {q.explanation}</Text>
+                      <SpeakerButton text={q.explanation} />
+                    </View>
                   )}
                 </View>
               );
@@ -222,6 +229,8 @@ const styles = StyleSheet.create({
   qCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 12, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   qCategory: { fontSize: 11, color: '#94a3b8', fontWeight: '700', marginBottom: 8 },
   qText: { fontSize: 15, fontWeight: '600', color: '#1e293b', marginBottom: 12 },
+  qRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  qTextFlex: { flex: 1 },
   option: { borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, marginBottom: 8 },
   optionSelected: { borderColor: '#6366f1', backgroundColor: '#eef2ff' },
   optionCorrect: { borderColor: '#10b981', backgroundColor: '#d1fae5' },
