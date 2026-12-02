@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { SpeakerButton } from "../../../components/speaker-button";
 import { examApi } from "../../../lib/exam-api";
 import { errorInfo, formatMarks } from "../../../lib/exam-utils";
 
@@ -100,7 +101,10 @@ export default function ExamReviewScreen() {
             <Text style={styles.qMeta}>
               Q{x.position ?? ""}{x.topic ? ` · ${x.topic}` : ""}{x.marked_for_review ? " · marked for review" : ""}
             </Text>
-            <Text style={styles.qText}>{x.question}</Text>
+            <View style={styles.qRow}>
+              <Text style={[styles.qText, styles.qTextFlex]}>{x.question}</Text>
+              <SpeakerButton text={x.question} />
+            </View>
             {x.options.map((opt, i) => {
               const isCorrect = i === x.correct_index;
               const isMine = x.selected_index === i;
@@ -113,7 +117,12 @@ export default function ExamReviewScreen() {
               );
             })}
             {x.selected_index == null ? <Text style={styles.skipped}>You skipped this question.</Text> : null}
-            {x.explanation ? <Text style={styles.explanation}>💡 {x.explanation}</Text> : null}
+            {x.explanation ? (
+              <View style={styles.qRow}>
+                <Text style={[styles.explanation, styles.qTextFlex]}>💡 {x.explanation}</Text>
+                <SpeakerButton text={x.explanation} />
+              </View>
+            ) : null}
             {x.time_ms ? <Text style={styles.time}>Time: {Math.round(x.time_ms / 1000)} s</Text> : null}
           </View>
         ))}
@@ -141,6 +150,8 @@ const styles = StyleSheet.create({
   card: { backgroundColor: "#fff", borderRadius: 16, padding: 16, marginBottom: 12 },
   qMeta: { fontSize: 11, fontWeight: "700", color: "#94a3b8", marginBottom: 6 },
   qText: { fontSize: 15, fontWeight: "600", color: "#1e293b", marginBottom: 10 },
+  qRow: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginBottom: 8 },
+  qTextFlex: { flex: 1, marginBottom: 0 },
   option: { borderWidth: 1.5, borderColor: "#e2e8f0", borderRadius: 10, padding: 10, marginBottom: 6 },
   optionCorrect: { borderColor: "#10b981", backgroundColor: "#d1fae5" },
   optionWrong: { borderColor: "#ef4444", backgroundColor: "#fee2e2" },

@@ -4,6 +4,7 @@ import {
     ActivityIndicator, Alert, AppState, BackHandler,
     SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from "react-native";
+import { SpeakerButton } from "../../components/speaker-button";
 import { ApiError } from "../../lib/api";
 import { ExamAnswerIn, examApi } from "../../lib/exam-api";
 import {
@@ -315,7 +316,10 @@ export default function ExamScreen() {
         {q ? (
           <View style={styles.card}>
             <Text style={styles.qMeta}>Question {index + 1} of {questions.length}{q.topic ? ` · ${q.topic}` : ""}</Text>
-            <Text style={styles.qText}>{q.question}</Text>
+            <View style={styles.qRow}>
+              <Text style={[styles.qText, styles.qTextFlex]}>{q.question}</Text>
+              <SpeakerButton text={q.question} />
+            </View>
             {q.options.map((opt, i) => {
               const sel = a?.selected_index === i;
               return (
@@ -433,6 +437,8 @@ const styles = StyleSheet.create({
   card: { backgroundColor: "#fff", borderRadius: 16, padding: 16, marginBottom: 12, shadowColor: "#000", shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   qMeta: { fontSize: 11, fontWeight: "700", color: "#94a3b8", marginBottom: 8 },
   qText: { fontSize: 16, fontWeight: "600", color: "#1e293b", marginBottom: 14, lineHeight: 22 },
+  qRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  qTextFlex: { flex: 1 },
   option: { borderWidth: 1.5, borderColor: "#e2e8f0", borderRadius: 10, padding: 12, marginBottom: 8 },
   optionSel: { borderColor: "#6366f1", backgroundColor: "#eef2ff" },
   optionText: { fontSize: 14, color: "#1e293b" },

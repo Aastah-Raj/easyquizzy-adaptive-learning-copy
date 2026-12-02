@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ChevronLeft, Clock } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SpeakerButton } from '../../components/speaker-button';
 import { quizApi } from '../../lib/api';
 
 interface Question {
@@ -153,7 +154,10 @@ export default function ExamRunner() {
         </View>
 
         {/* Question */}
-        <Text style={styles.question}>{q.question}</Text>
+        <View style={styles.questionRow}>
+          <Text style={[styles.question, styles.questionFlex]}>{q.question}</Text>
+          <SpeakerButton text={q.question} />
+        </View>
 
         {/* Options */}
         <View style={styles.options}>
@@ -213,6 +217,8 @@ const styles = StyleSheet.create({
   topic: { backgroundColor: '#f1f5f9', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, fontSize: 12, fontWeight: '600', color: '#475569' },
   difficulty: { fontSize: 12, color: '#94a3b8', paddingVertical: 4 },
   question: { fontSize: 18, fontWeight: '700', color: '#1e293b', lineHeight: 26, marginBottom: 24 },
+  questionRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  questionFlex: { flex: 1 },
   options: { gap: 10 },
   option: { flexDirection: 'row', alignItems: 'center', borderWidth: 2, borderColor: '#e2e8f0', borderRadius: 14, padding: 14, gap: 12 },
   optionSelected: { borderColor: '#6366f1', backgroundColor: '#eef2ff' },
