@@ -62,6 +62,10 @@ STUDENT_BILLING_STEPS = [
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS payments_order_uidx ON public.payments (razorpay_order_id)",
     "CREATE INDEX IF NOT EXISTS payments_user_idx ON public.payments (user_id, created_at DESC)",
+    # public.payments already existed in the live DB (from the pre-Python-backend Supabase schema) WITHOUT
+    # a plan_code column, so the CREATE TABLE above was a no-op and never added it. Added separately here,
+    # nullable (no DEFAULT needed), so it is safe to run against a table that may already have rows.
+    "ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS plan_code text",
 ]
 
 
