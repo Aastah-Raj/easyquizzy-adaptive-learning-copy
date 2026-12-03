@@ -8,6 +8,9 @@ type CatalogItem = { code: string; name: string; count: number };
 type Catalog = { subjects: CatalogItem[] };
 type Option = { value: string; label: string };
 
+// "Find opponent" is greyed out and can not be tapped (for now). Set to true to bring it back.
+const FIND_OPPONENT_ENABLED = false;
+
 // Same rule as Practice: 1 = show every subject that has any question.
 // (A subject with few questions gives a shorter match: the room uses as many as exist.)
 const MIN_QUESTIONS_FOR_SUBJECT = 1;
@@ -64,6 +67,7 @@ export default function Battle() {
   ];
 
   async function findMatch() {
+    if (!FIND_OPPONENT_ENABLED) return;
     setBusy(true);
     try {
       const data = await battleApi.join(topic, difficulty, num);
@@ -115,7 +119,11 @@ export default function Battle() {
           <Dropdown label="Difficulty" value={String(difficulty)} options={DIFFICULTIES} onChange={v => setDifficulty(Number(v))} />
           <Dropdown label="Questions" value={String(num)} options={QUESTION_COUNTS} onChange={v => setNum(Number(v))} />
 
-          <TouchableOpacity style={[styles.findBtn, busy && styles.findBtnDisabled]} disabled={busy} onPress={findMatch}>
+          <TouchableOpacity
+            style={[styles.findBtn, busy && styles.findBtnDisabled, !FIND_OPPONENT_ENABLED && styles.findBtnOff]}
+            disabled={busy || !FIND_OPPONENT_ENABLED}
+            onPress={findMatch}
+          >
             <Swords size={18} color="#fff" />
             <Text style={styles.findBtnText}>{busy ? 'Finding...' : 'Find opponent'}</Text>
           </TouchableOpacity>
@@ -204,6 +212,7 @@ const styles = StyleSheet.create({
   retry: { fontSize: 12, fontWeight: '700', color: '#6366f1' },
   findBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 16, marginTop: 24, gap: 8 },
   findBtnDisabled: { backgroundColor: '#c7d2fe' },
+  findBtnOff: { backgroundColor: '#cbd5e1' },
   findBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
   waitNote: { textAlign: 'center', color: '#64748b', fontSize: 12, marginTop: 12 },
   schoolHint: { textAlign: 'center', color: '#6366f1', fontSize: 12, fontWeight: '600', marginTop: 16 },

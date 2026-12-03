@@ -2,14 +2,14 @@ import { useRouter } from 'expo-router';
 import { Check, ChevronLeft, Crown, Sparkles, Zap } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import RazorpayCheckout from 'react-native-razorpay';
 import { billingApi, getUser } from '../lib/api';
@@ -21,6 +21,9 @@ const TABS: { key: Kind; label: string }[] = [
   { key: 'one_time', label: 'Exam passes' },
   { key: 'credits', label: 'Credits' },
 ];
+
+// These tabs are greyed out and can not be opened (for now). Remove a name from this list to bring that tab back.
+const DISABLED_TABS: Kind[] = ['one_time', 'credits'];
 
 function formatINR(paise: number) {
   return `₹${(paise / 100).toLocaleString('en-IN')}`;
@@ -87,15 +90,20 @@ export default function Pricing() {
         <Text style={styles.subtitle}>All prices in INR, GST inclusive.</Text>
 
         <View style={styles.tabRow}>
-          {TABS.map(t => (
-            <TouchableOpacity
-              key={t.key}
-              style={[styles.tabBtn, tab === t.key && styles.tabBtnActive]}
-              onPress={() => setTab(t.key)}
-            >
-              <Text style={[styles.tabBtnText, tab === t.key && styles.tabBtnTextActive]}>{t.label}</Text>
-            </TouchableOpacity>
-          ))}
+          {TABS.map(t => {
+            const off = DISABLED_TABS.includes(t.key);
+            return (
+              <TouchableOpacity
+                key={t.key}
+                style={[styles.tabBtn, tab === t.key && styles.tabBtnActive, off && styles.tabBtnOff]}
+                disabled={off}
+                activeOpacity={off ? 1 : 0.7}
+                onPress={() => setTab(t.key)}
+              >
+                <Text style={[styles.tabBtnText, tab === t.key && styles.tabBtnTextActive, off && styles.tabBtnTextOff]}>{t.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {loading ? (
@@ -164,8 +172,10 @@ const styles = StyleSheet.create({
   tabRow: { flexDirection: 'row', gap: 8, marginBottom: 20 },
   tabBtn: { flex: 1, paddingVertical: 10, borderRadius: 16, backgroundColor: '#f1f5f9', alignItems: 'center' },
   tabBtnActive: { backgroundColor: '#6366f1' },
+  tabBtnOff: { backgroundColor: '#e2e8f0', opacity: 0.6 },
   tabBtnText: { fontSize: 12, fontWeight: '600', color: '#475569' },
   tabBtnTextActive: { color: '#fff' },
+  tabBtnTextOff: { color: '#94a3b8' },
   emptyText: { fontSize: 13, color: '#94a3b8', textAlign: 'center', marginTop: 30 },
   card: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 14, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   cardHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },

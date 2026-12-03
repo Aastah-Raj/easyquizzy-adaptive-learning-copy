@@ -7,6 +7,11 @@ import HistorySection from '../../components/history-section';
 import { useAuth } from '../../hooks/useAuth';
 import { profileApi, statsApi } from '../../lib/api';
 
+// ---- Show / hide switches for the Profile screen ----------------------------------------------
+// Nothing was deleted: the code is still here. To bring a part back, set its switch to true.
+const SHOW_BADGES = false;     // the "Badges" box
+const SHOW_MY_EXAMS = false;   // "My exams" (finished tests history)
+
 export default function Profile() {
   const router = useRouter();
   const { user, signOut } = useAuth();
@@ -17,7 +22,7 @@ export default function Profile() {
 
   useEffect(() => {
     statsApi.get().then(setStats).catch(() => {});
-    profileApi.getBadges().then(setBadges).catch(() => {});
+    if (SHOW_BADGES) profileApi.getBadges().then(setBadges).catch(() => {});
     if (user) setName(user.display_name ?? '');
   }, [user]);
 
@@ -60,26 +65,30 @@ export default function Profile() {
         </View>
 
         {/* Badges */}
-        <Text style={styles.sectionTitle}>Badges</Text>
-        <View style={styles.card}>
-          {badges.length === 0 ? (
-            <Text style={styles.emptyText}>Take your first quiz to earn badges.</Text>
-          ) : (
-            <View style={styles.badgesRow}>
-              {badges.map((b, i) => (
-                <View key={i} style={styles.badgeItem}>
-                  <Text style={styles.badgeEmoji}>{b.icon ?? '🏅'}</Text>
-                  <Text style={styles.badgeName}>{b.name}</Text>
+        {SHOW_BADGES ? (
+          <>
+            <Text style={styles.sectionTitle}>Badges</Text>
+            <View style={styles.card}>
+              {badges.length === 0 ? (
+                <Text style={styles.emptyText}>Take your first quiz to earn badges.</Text>
+              ) : (
+                <View style={styles.badgesRow}>
+                  {badges.map((b, i) => (
+                    <View key={i} style={styles.badgeItem}>
+                      <Text style={styles.badgeEmoji}>{b.icon ?? '🏅'}</Text>
+                      <Text style={styles.badgeName}>{b.name}</Text>
+                    </View>
+                  ))}
                 </View>
-              ))}
+              )}
             </View>
-          )}
-        </View>
+          </>
+        ) : null}
 
         {/* History of finished tests (saved on the server, still there after logout/login).
             There are no guest accounts any more, so isGuest is always false. */}
         {/* <HistorySection isGuest={false} /> */}
-        <HistorySection />
+        {SHOW_MY_EXAMS ? <HistorySection /> : null}
 
         <View style={styles.card}>
           <Text style={styles.label}>Display name</Text>

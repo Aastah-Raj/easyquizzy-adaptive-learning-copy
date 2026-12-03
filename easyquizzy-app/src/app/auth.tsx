@@ -5,6 +5,7 @@ import {
   statusCodes,
 } from "@react-native-google-signin/google-signin";
 import { useRouter } from "expo-router";
+import { Eye, EyeOff } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,6 +16,10 @@ import {
 } from "react-native";
 import { patchUser } from "../hooks/useAuth";
 import { authApi, isVerificationRequired, saveSession } from "../lib/api";
+
+// "Continue with Google" is hidden for now (the code below is still here, nothing was deleted).
+// Set this to true to show the Google button again.
+const SHOW_GOOGLE_SIGNIN = false;
 
 // Native Google sign-in (needs a development / production build, it does NOT run in Expo Go).
 // webClientId = the WEB client ID from Google Cloud; it is also what the server (GOOGLE_CLIENT_ID) expects.
@@ -47,6 +52,7 @@ export default function AuthScreen() {
   const [mode, setMode] = useState<"signin" | "signup" | "verify">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false); // eye icon: show / hide the password
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -354,13 +360,26 @@ export default function AuthScreen() {
 
               <View style={styles.field}>
                 <Text style={styles.label}>Password</Text>
-                <TextInput
-                  style={styles.input}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="••••••••"
-                  secureTextEntry
-                />
+                {/* The eye icon on the right shows / hides the password */}
+                <View style={styles.passwordWrap}>
+                  <TextInput
+                    style={[styles.input, styles.passwordInput]}
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder="••••••••"
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  <TouchableOpacity
+                    style={styles.eyeBtn}
+                    onPress={() => setShowPassword((v) => !v)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff size={20} color="#64748b" /> : <Eye size={20} color="#64748b" />}
+                  </TouchableOpacity>
+                </View>
                 {mode === "signup" && <Text style={styles.hint}>8 to 72 characters</Text>}
               </View>
 
@@ -406,15 +425,20 @@ export default function AuthScreen() {
                 )}
               </TouchableOpacity>
 
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>OR</Text>
-                <View style={styles.dividerLine} />
-              </View>
+              {/* Google sign-in: hidden while SHOW_GOOGLE_SIGNIN is false (the "OR" line goes with it) */}
+              {SHOW_GOOGLE_SIGNIN ? (
+                <>
+                  <View style={styles.dividerRow}>
+                    <View style={styles.dividerLine} />
+                    <Text style={styles.dividerText}>OR</Text>
+                    <View style={styles.dividerLine} />
+                  </View>
 
-              <TouchableOpacity style={styles.googleBtn} onPress={signInWithGoogle} disabled={busy}>
-                <Text style={styles.googleBtnText}>Continue with Google</Text>
-              </TouchableOpacity>
+                  <TouchableOpacity style={styles.googleBtn} onPress={signInWithGoogle} disabled={busy}>
+                    <Text style={styles.googleBtnText}>Continue with Google</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
 
               <TouchableOpacity
                 onPress={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); setInfo(""); }}
@@ -485,6 +509,10 @@ const styles = StyleSheet.create({
     color: "#1e293b",
     backgroundColor: "#f8fafc",
   },
+  // password field with the eye icon inside on the right
+  passwordWrap: { position: "relative", justifyContent: "center" },
+  passwordInput: { paddingRight: 46 },
+  eyeBtn: { position: "absolute", right: 14, top: 0, bottom: 0, justifyContent: "center" },
   schoolInput: { letterSpacing: 2, fontWeight: "600" },
   codeInput: { fontSize: 24, letterSpacing: 8, textAlign: "center", fontWeight: "700" },
   forgotBtn: { alignItems: "flex-end", marginBottom: 8, marginTop: -8 },

@@ -15,6 +15,13 @@ import { statsApi } from "../../lib/api";
 import { examApi } from "../../lib/exam-api";
 import { ExamCard, errorInfo, formatMarks, formatWhen, markingText } from "../../lib/exam-utils";
 
+// ---- Show / hide switches for the Home screen -------------------------------------------------
+// Nothing was deleted: the code of each part is still here. To bring a part back, set its switch to true.
+const SHOW_LEAGUE_CARD = false;   // the "BRO / League" card in the stats row
+const SHOW_SCHOOL_EXAMS = false;  // "School exams" + History link + exam cards
+const SHOW_LEADERBOARD = false;   // "Your school" leaderboard
+const BATTLE_ENABLED = false;     // 1v1 battle card is greyed out and can not be tapped (for now)
+
 interface Stats {
   xp: number;
   level: number;
@@ -85,11 +92,20 @@ export default function HomeScreen() {
     }
   };
 
-  useEffect(() => { load(); loadExams(); loadBoard(); }, []);
+  // Only load what is shown (no useless server calls for the hidden parts)
+  useEffect(() => {
+    load();
+    if (SHOW_SCHOOL_EXAMS) loadExams();
+    if (SHOW_LEADERBOARD) loadBoard();
+  }, []);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([load(), loadExams(), loadBoard()]);
+    await Promise.all([
+      load(),
+      SHOW_SCHOOL_EXAMS ? loadExams() : Promise.resolve(),
+      SHOW_LEADERBOARD ? loadBoard() : Promise.resolve(),
+    ]);
     setRefreshing(false);
   };
 
@@ -136,50 +152,56 @@ export default function HomeScreen() {
       <View style={styles.statsRow}>
         <StatCard icon={<Flame size={20} color="#f97316" />} label="Streak" value={stats?.current_streak ?? 0} />
         <StatCard icon={<Zap size={20} color="#6366f1" />} label="This week" value={stats?.weekly_xp ?? 0} />
-        <StatCard icon={<Trophy size={20} color="#eab308" />} label="League" value={(stats?.league ?? "BRO").slice(0, 3).toUpperCase()} />
+        {SHOW_LEAGUE_CARD ? (
+          <StatCard icon={<Trophy size={20} color="#eab308" />} label="League" value={(stats?.league ?? "BRO").slice(0, 3).toUpperCase()} />
+        ) : null}
       </View>
 
       {/* School exams: only the exams of the student's own school. Start / Resume only when the server says can_start. */}
-      <View style={styles.sectionRow}>
-        <Text style={styles.sectionTitleInline}>School exams</Text>
-        <TouchableOpacity onPress={() => router.push("/exams/history" as any)}>
-          <Text style={styles.link}>History</Text>
-        </TouchableOpacity>
-      </View>
-      {examsState === "loading" ? (
-        <View style={styles.statusRow}>
-          <ActivityIndicator size="small" color="#6366f1" />
-          <Text style={styles.statusText}>Loading exams... the first load can take 1-2 minutes.</Text>
-        </View>
-      ) : null}
-      {examsState === "error" && examsProblem ? (
-        <View style={styles.errBox}>
-          <Text style={styles.errText}>{examsProblem.message}</Text>
-          {examsProblem.retry ? (
-            <TouchableOpacity onPress={() => { setExamsState("loading"); loadExams(); }}>
-              <Text style={styles.link}>Try again</Text>
+      {SHOW_SCHOOL_EXAMS ? (
+        <>
+          <View style={styles.sectionRow}>
+            <Text style={styles.sectionTitleInline}>School exams</Text>
+            <TouchableOpacity onPress={() => router.push("/exams/history" as any)}>
+              <Text style={styles.link}>History</Text>
             </TouchableOpacity>
+          </View>
+          {examsState === "loading" ? (
+            <View style={styles.statusRow}>
+              <ActivityIndicator size="small" color="#6366f1" />
+              <Text style={styles.statusText}>Loading exams... the first load can take 1-2 minutes.</Text>
+            </View>
           ) : null}
-        </View>
+          {examsState === "error" && examsProblem ? (
+            <View style={styles.errBox}>
+              <Text style={styles.errText}>{examsProblem.message}</Text>
+              {examsProblem.retry ? (
+                <TouchableOpacity onPress={() => { setExamsState("loading"); loadExams(); }}>
+                  <Text style={styles.link}>Try again</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+          {examsState === "ready" && exams.length === 0 ? (
+            <Text style={styles.empty}>No exams for your school right now.</Text>
+          ) : null}
+          {exams.map((e) => (
+            <ExamItem
+              key={e.id}
+              exam={e}
+              onOpen={() => router.push(`/exams/${e.id}` as any)}
+              onResult={() => e.last_attempt && router.push(`/exams/result/${e.last_attempt.attempt_id}` as any)}
+            />
+          ))}
+        </>
       ) : null}
-      {examsState === "ready" && exams.length === 0 ? (
-        <Text style={styles.empty}>No exams for your school right now.</Text>
-      ) : null}
-      {exams.map((e) => (
-        <ExamItem
-          key={e.id}
-          exam={e}
-          onOpen={() => router.push(`/exams/${e.id}` as any)}
-          onResult={() => e.last_attempt && router.push(`/exams/result/${e.last_attempt.attempt_id}` as any)}
-        />
-      ))}
 
       {/* Quick Start */}
       <Text style={styles.sectionTitle}>Quick start</Text>
       <View style={styles.quickGrid}>
         <QuickCard
           icon={<Newspaper size={22} color="#6366f1" />}
-          title="Daily GK quiz"
+          title="English Proficiency"
           desc="10 fresh questions"
           onPress={() => router.push("/(tabs)/gk" as any)}
         />
@@ -190,37 +212,42 @@ export default function HomeScreen() {
           onPress={() => router.push("/(tabs)/practice" as any)}
         />
         <QuickCard
-          icon={<Swords size={22} color="#6366f1" />}
+          icon={<Swords size={22} color={BATTLE_ENABLED ? "#6366f1" : "#94a3b8"} />}
           title="1v1 battle"
-          desc="Live multiplayer"
+          desc={BATTLE_ENABLED ? "Live multiplayer" : "Coming soon"}
+          disabled={!BATTLE_ENABLED}
           onPress={() => router.push("/(tabs)/battle" as any)}
         />
       </View>
 
       {/* Leaderboard: the top students of the student's OWN school */}
-      <Text style={styles.sectionTitle}>Your school</Text>
-      <Text style={styles.boardSub}>Leaderboard · top students by XP</Text>
-      {boardState === "loading" ? <ActivityIndicator size="small" color="#6366f1" style={{ marginVertical: 12 }} /> : null}
-      {boardState === "error" && boardProblem ? (
-        <View style={styles.errBox}>
-          <Text style={styles.errText}>{boardProblem.message}</Text>
-          {boardProblem.retry ? (
-            <TouchableOpacity onPress={() => { setBoardState("loading"); loadBoard(); }}>
-              <Text style={styles.link}>Try again</Text>
+      {SHOW_LEADERBOARD ? (
+        <>
+          <Text style={styles.sectionTitle}>Your school</Text>
+          <Text style={styles.boardSub}>Leaderboard · top students by XP</Text>
+          {boardState === "loading" ? <ActivityIndicator size="small" color="#6366f1" style={{ marginVertical: 12 }} /> : null}
+          {boardState === "error" && boardProblem ? (
+            <View style={styles.errBox}>
+              <Text style={styles.errText}>{boardProblem.message}</Text>
+              {boardProblem.retry ? (
+                <TouchableOpacity onPress={() => { setBoardState("loading"); loadBoard(); }}>
+                  <Text style={styles.link}>Try again</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+          {boardState === "ready" && board.length === 0 ? (
+            <Text style={styles.empty}>No one from your school yet</Text>
+          ) : null}
+          {board.slice(0, showAll ? board.length : TOP_N).map((r, i) => (
+            <LeaderItem key={r.user_id} row={r} rank={i + 1} mine={r.user_id === user?.id} />
+          ))}
+          {board.length > TOP_N ? (
+            <TouchableOpacity style={styles.showAll} onPress={() => setShowAll((v) => !v)}>
+              <Text style={styles.link}>{showAll ? "Show top 10" : `Show all ${board.length}`}</Text>
             </TouchableOpacity>
           ) : null}
-        </View>
-      ) : null}
-      {boardState === "ready" && board.length === 0 ? (
-        <Text style={styles.empty}>No one from your school yet</Text>
-      ) : null}
-      {board.slice(0, showAll ? board.length : TOP_N).map((r, i) => (
-        <LeaderItem key={r.user_id} row={r} rank={i + 1} mine={r.user_id === user?.id} />
-      ))}
-      {board.length > TOP_N ? (
-        <TouchableOpacity style={styles.showAll} onPress={() => setShowAll((v) => !v)}>
-          <Text style={styles.link}>{showAll ? "Show top 10" : `Show all ${board.length}`}</Text>
-        </TouchableOpacity>
+        </>
       ) : null}
     </ScrollView>
   );
@@ -289,12 +316,17 @@ function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string
   );
 }
 
-function QuickCard({ icon, title, desc, onPress }: { icon: React.ReactNode; title: string; desc: string; onPress: () => void }) {
+function QuickCard({ icon, title, desc, onPress, disabled }: { icon: React.ReactNode; title: string; desc: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <TouchableOpacity style={styles.quickCard} onPress={onPress}>
-      <View style={styles.quickIcon}>{icon}</View>
+    <TouchableOpacity
+      style={[styles.quickCard, disabled && styles.quickCardDisabled]}
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={disabled ? 1 : 0.7}
+    >
+      <View style={[styles.quickIcon, disabled && styles.quickIconDisabled]}>{icon}</View>
       <View style={styles.quickText}>
-        <Text style={styles.quickTitle}>{title}</Text>
+        <Text style={[styles.quickTitle, disabled && styles.quickTitleDisabled]}>{title}</Text>
         <Text style={styles.quickDesc}>{desc}</Text>
       </View>
     </TouchableOpacity>
@@ -394,6 +426,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 2,
   },
+  quickCardDisabled: { opacity: 0.5, backgroundColor: "#f1f5f9" },
   quickIcon: {
     width: 44,
     height: 44,
@@ -402,7 +435,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  quickIconDisabled: { backgroundColor: "#e2e8f0" },
   quickText: { flex: 1 },
   quickTitle: { fontSize: 15, fontWeight: "700", color: "#1e293b" },
+  quickTitleDisabled: { color: "#94a3b8" },
   quickDesc: { fontSize: 12, color: "#64748b", marginTop: 2 },
 });
