@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Alert, Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { SpeakerButton } from '../../components/speaker-button';
 import { useAuth } from '../../hooks/useAuth';
 import { ApiError, gkApi, isSchoolRequiredError } from '../../lib/api';
@@ -28,6 +29,10 @@ export default function GK() {
   const [result, setResult] = useState<{ score: number; total: number; xp_earned: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // NEW: one question at a time (Previous / Next)
+  const [current, setCurrent] = useState(0);
+  const scrollRef = useRef<ScrollView>(null);
+
   // NEW: badge popup state
   const [newBadges, setNewBadges] = useState<NewBadge[]>([]);
   const [showBadges, setShowBadges] = useState(false);
@@ -40,6 +45,7 @@ export default function GK() {
       const data = await gkApi.getToday();
       setSet(data.set ?? null);
       setQuestions(data.questions ?? []);
+      setCurrent(0);
       if (data.previous_attempt) {
         setSubmitted(true);
         setResult({ score: data.previous_attempt.score, total: data.previous_attempt.total, xp_earned: 0 });
@@ -60,6 +66,13 @@ export default function GK() {
   }
 
   useEffect(() => { load(); }, [user?.id]);
+
+  // NEW: go to another question and start at the top of it
+  function goTo(i: number) {
+    if (i < 0 || i >= questions.length) return;
+    setCurrent(i);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }
 
   async function submit() {
     if (!set || submitting) return;
@@ -100,8 +113,16 @@ export default function GK() {
 
   if (loading) return <View style={styles.center}><Text>Loading...</Text></View>;
 
+  const hasQuiz = !!set && questions.length > 0;
+  const total = questions.length;
+  const q = hasQuiz ? questions[Math.min(current, total - 1)] : null;
+  const isFirst = current === 0;
+  const isLast = current >= total - 1;
+  const answeredCount = Object.keys(answers).length;
+  const allAnswered = answeredCount === total;
+
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       {/* NEW: New badge popup */}
       <Modal visible={showBadges} transparent animationType="fade" onRequestClose={() => setShowBadges(false)}>
         <View style={styles.modalBackdrop}>
@@ -124,24 +145,43 @@ export default function GK() {
         </View>
       </Modal>
 
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Daily GK</Text>
+      {/* Header (stays on top, only the question below it scrolls) */}
+      <View style={styles.headerWrap}>
+        <Text style={styles.title}>English Proficiency</Text>
         <Text style={styles.subtitle}>{set ? new Date(set.set_date).toDateString() : 'No quiz yet'}</Text>
+      </View>
 
-        {loadError ? (
+      {loadError ? (
+        <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>{loadError}</Text>
             <TouchableOpacity style={styles.retryBtn} onPress={load}>
               <Text style={styles.retryBtnText}>Retry</Text>
             </TouchableOpacity>
           </View>
-        ) : !set || questions.length === 0 ? (
+        </ScrollView>
+      ) : !hasQuiz || !q ? (
+        <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.empty}>
-            <Text style={styles.emptyText}>No GK quiz available yet. Check back soon!</Text>
+            <Text style={styles.emptyText}>No quiz available yet. Check back soon!</Text>
           </View>
-        ) : (
-          <>
-            {set.brief && (
+        </ScrollView>
+      ) : (
+        <>
+          {/* Progress */}
+          <View style={styles.progressWrap}>
+            <View style={styles.progressTop}>
+              <Text style={styles.progressText}>Question {current + 1} of {total}</Text>
+              <Text style={styles.progressText}>{answeredCount}/{total} answered</Text>
+            </View>
+            <View style={styles.progressBg}>
+              <View style={[styles.progressFill, { width: `${((current + 1) / total) * 100}%` }]} />
+            </View>
+          </View>
+
+          {/* ONE question at a time */}
+          <ScrollView ref={scrollRef} style={styles.flex} contentContainerStyle={styles.content}>
+            {set?.brief && current === 0 && (
               <View style={styles.brief}>
                 <Text style={styles.briefTitle}>Today's Brief</Text>
                 <Text style={styles.briefText}>{set.brief}</Text>
@@ -156,11 +196,11 @@ export default function GK() {
               </View>
             )}
 
-            {questions.map((q, i) => {
+            {(() => {
               const selected = answers[q.id];
               return (
                 <View key={q.id} style={styles.qCard}>
-                  <Text style={styles.qCategory}>{q.category} · Q{i + 1}</Text>
+                  <Text style={styles.qCategory}>{q.category} · Q{current + 1}</Text>
                   <View style={styles.qRow}>
                     <Text style={[styles.qText, styles.qTextFlex]}>{q.question}</Text>
                     <SpeakerButton text={q.question} />
@@ -189,30 +229,57 @@ export default function GK() {
                   )}
                 </View>
               );
-            })}
+            })()}
+          </ScrollView>
 
-            {!submitted && (
+          {/* Fixed bottom bar: always visible, sits right above the tab bar (the tab bar already handles the phone's bottom buttons) */}
+          <View style={styles.footer}>
+            <TouchableOpacity
+              style={[styles.navBtn, styles.prevBtn, isFirst && styles.navBtnDisabled]}
+              disabled={isFirst}
+              onPress={() => goTo(current - 1)}
+            >
+              <Text style={[styles.prevBtnText, isFirst && styles.navBtnTextDisabled]}>Previous</Text>
+            </TouchableOpacity>
+
+            {!isLast ? (
+              <TouchableOpacity style={[styles.navBtn, styles.nextBtn]} onPress={() => goTo(current + 1)}>
+                <Text style={styles.nextBtnText}>Next</Text>
+              </TouchableOpacity>
+            ) : !submitted ? (
               <TouchableOpacity
-                style={[styles.submitBtn, (submitting || Object.keys(answers).length !== questions.length) && styles.submitBtnDisabled]}
-                disabled={submitting || Object.keys(answers).length !== questions.length}
+                style={[styles.navBtn, styles.nextBtn, (submitting || !allAnswered) && styles.nextBtnDisabled]}
+                disabled={submitting || !allAnswered}
                 onPress={submit}
               >
-                <Text style={styles.submitBtnText}>{submitting ? 'Submitting...' : `Submit (${Object.keys(answers).length}/${questions.length})`}</Text>
+                <Text style={styles.nextBtnText}>{submitting ? 'Submitting...' : `Submit (${answeredCount}/${total})`}</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity style={[styles.navBtn, styles.nextBtn, styles.nextBtnDisabled]} disabled>
+                <Text style={styles.nextBtnText}>Done</Text>
               </TouchableOpacity>
             )}
-          </>
-        )}
-      </ScrollView>
+          </View>
+        </>
+      )}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
-  content: { padding: 20, paddingBottom: 40 },
+  flex: { flex: 1 },
+  // maxWidth keeps the card readable on tablets; on phones it is simply the full width
+  content: { padding: 20, paddingBottom: 24, width: '100%', maxWidth: 640, alignSelf: 'center' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  headerWrap: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8, width: '100%', maxWidth: 640, alignSelf: 'center' },
   title: { fontSize: 24, fontWeight: '800', color: '#1e293b', marginBottom: 4 },
-  subtitle: { fontSize: 14, color: '#64748b', marginBottom: 20 },
+  subtitle: { fontSize: 14, color: '#64748b', marginBottom: 4 },
+  progressWrap: { paddingHorizontal: 20, paddingBottom: 4, width: '100%', maxWidth: 640, alignSelf: 'center' },
+  progressTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  progressText: { fontSize: 12, fontWeight: '600', color: '#64748b' },
+  progressBg: { height: 6, backgroundColor: '#e2e8f0', borderRadius: 3 },
+  progressFill: { height: 6, backgroundColor: '#6366f1', borderRadius: 3 },
   empty: { padding: 40, alignItems: 'center' },
   emptyText: { color: '#94a3b8', textAlign: 'center' },
   errorBox: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 12, padding: 14, alignItems: 'center' },
@@ -237,9 +304,34 @@ const styles = StyleSheet.create({
   optionWrong: { borderColor: '#ef4444', backgroundColor: '#fee2e2' },
   optionText: { fontSize: 14, color: '#1e293b' },
   explanation: { fontSize: 12, color: '#64748b', marginTop: 8, lineHeight: 18 },
+
+  // Old styles kept (not used any more: replaced by the Previous / Next bar below)
   submitBtn: { backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginTop: 8 },
   submitBtnDisabled: { backgroundColor: '#c7d2fe' },
   submitBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+
+  // NEW: fixed Previous / Next bar
+  footer: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 12,
+    backgroundColor: '#f8fafc',
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
+  navBtn: { flex: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  prevBtn: { backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#c7d2fe' },
+  prevBtnText: { color: '#6366f1', fontWeight: '700', fontSize: 15 },
+  nextBtn: { backgroundColor: '#6366f1' },
+  nextBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  nextBtnDisabled: { backgroundColor: '#c7d2fe' },
+  navBtnDisabled: { opacity: 0.5 },
+  navBtnTextDisabled: { color: '#94a3b8' },
 
   // NEW: badge popup styles
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 24 },

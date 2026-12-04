@@ -1,12 +1,17 @@
 import { useRouter } from 'expo-router';
 import { BookOpen, Sparkles, Zap } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ApiError, getToken, isSchoolRequiredError, quizApi } from '../../lib/api';
+import { countByLevel, loadPack } from '../../lib/question-bank';
 
 type CatalogItem = { code: string; name: string; count: number };
 type CatalogChapter = CatalogItem & { subject_code: string | null; grades: string[] };
 type Catalog = { subjects: CatalogItem[]; grades: CatalogItem[]; chapters: CatalogChapter[] };
+
+// true  = Practice uses the questions that are built into the app (encrypted, works without the server)
+// false = the old way: the questions come from the server (all the old code below still works)
+const USE_LOCAL_BANK = true;
 
 // A subject chip is shown if it has at least this many questions in the bank.
 // 1 = show every subject that has any question (small subjects like English get a chip too;
@@ -36,10 +41,21 @@ export default function Practice() {
   const [subject, setSubject] = useState<string | null>(null);   // subject code, e.g. HISTORY
   const [grade, setGrade] = useState<string | null>(null);       // class code, e.g. G7
   const [chapter, setChapter] = useState<string | null>(null);   // chapter code, e.g. RIVERS
+  const [level, setLevel] = useState<string | null>(null);       // built-in questions: PRE_A1, A1 ... (null = all levels)
   const [busy, setBusy] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [catalogError, setCatalogError] = useState('');  // the server's own text (403, 502, 503, 429), '' = use the default
+
+  // The levels and how many questions each has (from the built-in pack)
+  const localLevels = useMemo(() => {
+    if (!USE_LOCAL_BANK) return [] as { code: string; label: string; count: number }[];
+    const counts = countByLevel();
+    return loadPack().levels
+      .map((l) => ({ code: l.code, label: l.label, count: counts[l.code] ?? 0 }))
+      .filter((l) => l.count > 0);
+  }, []);
+  const localTotal = localLevels.reduce((s, l) => s + l.count, 0);
 
   function loadCatalog() {
     setCatalogState('loading');
@@ -53,7 +69,7 @@ export default function Practice() {
         setCatalogState('error');
       });
   }
-  useEffect(() => { loadCatalog(); }, []);
+  useEffect(() => { if (!USE_LOCAL_BANK) loadCatalog(); }, []);
 
   // Chips come from what REALLY has questions (Admin Console), not from a fixed list.
   const subjects = (catalog?.subjects ?? [])
@@ -70,12 +86,19 @@ export default function Practice() {
   const subjectInfo = subjects.find(s => s.code === subject);
   const chapterInfo = chapters.find(c => c.code === chapter);
   // How many questions exist for the current pick (unknown when a class is also picked).
-  const available: number | null = grade ? null : (chapterInfo?.count ?? subjectInfo?.count ?? null);
+  const available: number | null = USE_LOCAL_BANK
+    ? (level ? (localLevels.find(l => l.code === level)?.count ?? 0) : localTotal)
+    : (grade ? null : (chapterInfo?.count ?? subjectInfo?.count ?? null));
 
   function pickSubject(code: string | null) { setSubject(code); setGrade(null); setChapter(null); }
   function pickGrade(code: string | null) { setGrade(code); setChapter(null); }
 
   async function start(preset: typeof PRESETS[number]) {
+    // Built-in questions: open the practice screen, no server needed
+    if (USE_LOCAL_BANK) {
+      router.push(`/practice-session?level=${level ?? ''}&n=${preset.n}&t=${Date.now()}` as any);
+      return;
+    }
     setBusy(preset.key);
     try {
       const token = await getToken();
@@ -106,33 +129,54 @@ export default function Practice() {
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Practice</Text>
-        <Text style={styles.subtitle}>Adaptive engine picks questions tuned to your level.</Text>
+        <Text style={styles.subtitle}>
+          {USE_LOCAL_BANK
+            ? 'Pick your level. After each question you see the right answer and the explanation in English and Hindi.'
+            : 'Adaptive engine picks questions tuned to your level.'}
+        </Text>
+
+        {/* Level (built-in questions) */}
+        {USE_LOCAL_BANK && (
+          <>
+            <Text style={styles.sectionTitle}>Level</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
+              <Chip label={`All (${localTotal})`} active={!level} onPress={() => setLevel(null)} />
+              {localLevels.map(l => (
+                <Chip key={l.code} label={`${l.label} (${l.count})`} active={level === l.code} onPress={() => setLevel(l.code)} />
+              ))}
+            </ScrollView>
+          </>
+        )}
 
         {/* Subject */}
-        <Text style={styles.sectionTitle}>Subject</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
-          <Chip label="All" active={!subject} onPress={() => pickSubject(null)} />
-          {subjects.map(s => (
-            <Chip key={s.code} label={s.name} active={subject === s.code} onPress={() => pickSubject(s.code)} />
-          ))}
-        </ScrollView>
-        {catalogState === 'loading' && (
-          <View style={styles.statusRow}>
-            <ActivityIndicator size="small" color="#6366f1" />
-            <Text style={styles.statusText}>Loading subjects... the first load can take 1-2 minutes.</Text>
-          </View>
-        )}
-        {catalogState === 'error' && (
-          <View style={styles.statusRow}>
-            <Text style={styles.statusText}>
-              {catalogError || 'Could not load subjects. You can still practice "All".'}
-            </Text>
-            <TouchableOpacity onPress={loadCatalog}><Text style={styles.retry}>Retry</Text></TouchableOpacity>
-          </View>
+        {!USE_LOCAL_BANK && (
+          <>
+            <Text style={styles.sectionTitle}>Subject</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
+              <Chip label="All" active={!subject} onPress={() => pickSubject(null)} />
+              {subjects.map(s => (
+                <Chip key={s.code} label={s.name} active={subject === s.code} onPress={() => pickSubject(s.code)} />
+              ))}
+            </ScrollView>
+            {catalogState === 'loading' && (
+              <View style={styles.statusRow}>
+                <ActivityIndicator size="small" color="#6366f1" />
+                <Text style={styles.statusText}>Loading subjects... the first load can take 1-2 minutes.</Text>
+              </View>
+            )}
+            {catalogState === 'error' && (
+              <View style={styles.statusRow}>
+                <Text style={styles.statusText}>
+                  {catalogError || 'Could not load subjects. You can still practice "All".'}
+                </Text>
+                <TouchableOpacity onPress={loadCatalog}><Text style={styles.retry}>Retry</Text></TouchableOpacity>
+              </View>
+            )}
+          </>
         )}
 
         {/* Class */}
-        {grades.length > 0 && (
+        {!USE_LOCAL_BANK && grades.length > 0 && (
           <>
             <Text style={styles.sectionTitle}>Class</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
@@ -145,7 +189,7 @@ export default function Practice() {
         )}
 
         {/* Chapter (only after a subject is picked, and only chapters with enough questions) */}
-        {subject && chapters.length > 0 && (
+        {!USE_LOCAL_BANK && subject && chapters.length > 0 && (
           <>
             <Text style={styles.sectionTitle}>Chapter</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
@@ -174,7 +218,7 @@ export default function Practice() {
               </View>
               <View style={styles.presetText}>
                 <Text style={styles.presetTitle}>{p.title}</Text>
-                <Text style={styles.presetDesc}>{p.desc}</Text>
+                <Text style={styles.presetDesc}>{USE_LOCAL_BANK ? `${p.n} questions` : p.desc}</Text>
                 {short && (
                   <Text style={styles.presetWarn}>
                     Only {available} question{available === 1 ? '' : 's'} available here

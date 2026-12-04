@@ -1,8 +1,11 @@
 import { Redirect, Tabs } from 'expo-router';
 import { BookOpen, Home, Newspaper, Swords, User } from 'lucide-react-native';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../hooks/useAuth';
+
+// Battle tab is greyed out and can not be opened (for now). Set to true to bring it back.
+const BATTLE_ENABLED = false;
 
 export default function TabsLayout() {
   const { route } = useAuth();
@@ -61,7 +64,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="gk"
         options={{
-          title: 'Daily GK',
+          title: 'English', // was 'Daily GK' ("English Proficiency" is too long for a tab label; the screen title can be long)
           tabBarIcon: ({ color }) => <Newspaper size={22} color={color} />,
         }}
       />
@@ -69,7 +72,16 @@ export default function TabsLayout() {
         name="battle"
         options={{
           title: 'Battle',
-          tabBarIcon: ({ color }) => <Swords size={22} color={color} />,
+          tabBarIcon: ({ color }) => <Swords size={22} color={BATTLE_ENABLED ? color : '#cbd5e1'} />,
+          tabBarLabelStyle: BATTLE_ENABLED ? undefined : { fontSize: 11, fontWeight: '600', color: '#cbd5e1' },
+          tabBarItemStyle: BATTLE_ENABLED ? undefined : { opacity: 0.5 },
+          // Greyed out: tapping the tab does nothing
+          tabBarButton: BATTLE_ENABLED ? undefined : () => (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', opacity: 0.5 }} pointerEvents="none">
+              <Swords size={22} color="#cbd5e1" />
+              <Text style={{ fontSize: 11, fontWeight: '600', color: '#cbd5e1', marginTop: 3 }}>Battle</Text>
+            </View>
+          ),
         }}
       />
       <Tabs.Screen
