@@ -95,8 +95,9 @@ export default function Practice() {
 
   async function start(preset: typeof PRESETS[number]) {
     // Built-in questions: open the practice screen, no server needed
+    // mode = quick / adaptive / exam (only "adaptive" changes how the questions are picked)
     if (USE_LOCAL_BANK) {
-      router.push(`/practice-session?level=${level ?? ''}&n=${preset.n}&t=${Date.now()}` as any);
+      router.push(`/practice-session?level=${level ?? ''}&n=${preset.n}&mode=${preset.key}&t=${Date.now()}` as any);
       return;
     }
     setBusy(preset.key);
@@ -218,7 +219,7 @@ export default function Practice() {
               </View>
               <View style={styles.presetText}>
                 <Text style={styles.presetTitle}>{p.title}</Text>
-                <Text style={styles.presetDesc}>{USE_LOCAL_BANK ? `${p.n} questions` : p.desc}</Text>
+                <Text style={styles.presetDesc}>{USE_LOCAL_BANK ? (p.key === 'adaptive' ? `${p.n} questions · gets easier or harder with your answers` : `${p.n} questions`) : p.desc}</Text>
                 {short && (
                   <Text style={styles.presetWarn}>
                     Only {available} question{available === 1 ? '' : 's'} available here

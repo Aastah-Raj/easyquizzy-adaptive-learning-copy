@@ -14,6 +14,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { statsApi } from "../../lib/api";
 import { examApi } from "../../lib/exam-api";
 import { ExamCard, errorInfo, formatMarks, formatWhen, markingText } from "../../lib/exam-utils";
+import { POINTS_NAME } from "../../lib/labels";
 
 // ---- Show / hide switches for the Home screen -------------------------------------------------
 // Nothing was deleted: the code of each part is still here. To bring a part back, set its switch to true.
@@ -136,12 +137,12 @@ export default function HomeScreen() {
       <View style={styles.xpCard}>
         <View style={styles.xpRow}>
           <Text style={styles.level}>Level {stats?.level ?? 1} · {(stats?.league ?? "BRONZE").toUpperCase()}</Text>
-          <Text style={styles.xpText}>{stats?.xp ?? 0} XP</Text>
+          <Text style={styles.xpText}>{stats?.xp ?? 0} {POINTS_NAME}</Text>
         </View>
         <View style={styles.progressBg}>
           <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
         </View>
-        <Text style={styles.xpHint}>{xpToNext} XP to level {(stats?.level ?? 1) + 1}</Text>
+        <Text style={styles.xpHint}>{xpToNext} {POINTS_NAME} to level {(stats?.level ?? 1) + 1}</Text>
 
         <TouchableOpacity style={styles.startBtn} onPress={() => router.push("/(tabs)/practice" as any)}>
           <Text style={styles.startBtnText}>Start exam</Text>
@@ -224,7 +225,7 @@ export default function HomeScreen() {
       {SHOW_LEADERBOARD ? (
         <>
           <Text style={styles.sectionTitle}>Your school</Text>
-          <Text style={styles.boardSub}>Leaderboard · top students by XP</Text>
+          <Text style={styles.boardSub}>Leaderboard · top students by {POINTS_NAME}</Text>
           {boardState === "loading" ? <ActivityIndicator size="small" color="#6366f1" style={{ marginVertical: 12 }} /> : null}
           {boardState === "error" && boardProblem ? (
             <View style={styles.errBox}>
@@ -301,7 +302,7 @@ function LeaderItem({ row, rank, mine }: { row: LeaderRow; rank: number; mine: b
         <Text style={styles.leaderName} numberOfLines={1}>{name}{mine ? " (you)" : ""}</Text>
         <Text style={styles.leaderMeta}>Level {row.level} · {row.league}</Text>
       </View>
-      <Text style={styles.leaderXp}>{row.xp} XP</Text>
+      <Text style={styles.leaderXp}>{row.xp} {POINTS_NAME}</Text>
     </View>
   );
 }

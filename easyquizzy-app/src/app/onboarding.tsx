@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { patchUser } from '../hooks/useAuth';
 import { profileApi } from '../lib/api';
+import { POINTS_NAME } from '../lib/labels';
 
 const EXAMS = ['UPSC', 'SSC', 'Banking', 'CAT', 'GRE', 'GMAT', 'JEE', 'NEET', 'Coding interviews', 'GK'];
 const MODES = [
   { value: 'standard', title: 'Standard', desc: 'Clean, professional UI.' },
-  { value: 'gamified', title: 'Gamified', desc: 'Streaks, XP, vivid colors.' },
+  { value: 'gamified', title: 'Gamified', desc: `Streaks, ${POINTS_NAME}, vivid colors.` },
 ];
 
 export default function Onboarding() {
