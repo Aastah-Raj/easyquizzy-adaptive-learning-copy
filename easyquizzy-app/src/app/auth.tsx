@@ -17,8 +17,9 @@ import {
 import { patchUser } from "../hooks/useAuth";
 import { authApi, isVerificationRequired, saveSession } from "../lib/api";
 
-// "Continue with Google" button.
-const SHOW_GOOGLE_SIGNIN = true;
+// "Continue with Google" is hidden for now (the code below is still here, nothing was deleted).
+// Set this to true to show the Google button again.
+const SHOW_GOOGLE_SIGNIN = false;
 
 // Native Google sign-in (needs a development / production build, it does NOT run in Expo Go).
 // webClientId = the WEB client ID from Google Cloud; it is also what the server (GOOGLE_CLIENT_ID) expects.
