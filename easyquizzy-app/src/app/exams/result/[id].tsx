@@ -5,6 +5,7 @@ import { examApi } from "../../../lib/exam-api";
 import {
   ExamOutcome, Gamification, errorInfo, examStore, formatMarks, formatPercent, formatWhen, reviewNote,
 } from "../../../lib/exam-utils";
+import { POINTS_NAME } from "../../../lib/labels";
 
 // The result of a school exam. The id in the address is the ATTEMPT's id.
 // Right after a submit the answer of the submit is used (it carries the XP and badges); otherwise GET attempt.
@@ -108,11 +109,11 @@ export default function ExamResultScreen() {
         </View>
         {r.avg_time_ms ? <Text style={styles.small}>About {Math.round(r.avg_time_ms / 1000)} s per question</Text> : null}
 
-        {gami && gami.xp_earned > 0 ? <Text style={styles.xp}>+{gami.xp_earned} XP earned</Text> : null}
+        {gami && gami.xp_earned > 0 ? <Text style={styles.xp}>+{gami.xp_earned} {POINTS_NAME} earned</Text> : null}
         {(gami?.new_badges ?? []).map((b, i) => (
           <Text key={b.code ?? i} style={styles.badge}>{b.icon ?? "🏅"} New badge: {b.name}</Text>
         ))}
-        <Text style={styles.xpNote}>XP is given only for your first attempt of an exam.</Text>
+        <Text style={styles.xpNote}>{POINTS_NAME} are given only for your first attempt of an exam.</Text>
 
         {reviewOpen ? (
           <TouchableOpacity style={styles.btn} onPress={() => router.push(`/exams/review/${attemptId}` as any)}>

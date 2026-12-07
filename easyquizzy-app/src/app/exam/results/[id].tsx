@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, Trophy, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { POINTS_NAME } from '../../../lib/labels';
 
 interface Review {
   question_id: string;
@@ -100,7 +101,7 @@ export default function ExamResults() {
           <Text style={styles.heroPct}>{pct}% correct</Text>
           {gamification && gamification.xp_earned > 0 && (
             <View style={styles.xpBadge}>
-              <Text style={styles.xpBadgeText}>⚡ +{gamification.xp_earned} XP</Text>
+              <Text style={styles.xpBadgeText}>⚡ +{gamification.xp_earned} {POINTS_NAME}</Text>
             </View>
           )}
           <View style={styles.heroStats}>

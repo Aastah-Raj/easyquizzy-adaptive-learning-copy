@@ -1,9 +1,11 @@
+import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SpeakerButton } from '../../components/speaker-button';
 import { useAuth } from '../../hooks/useAuth';
 import { ApiError, gkApi, isSchoolRequiredError } from '../../lib/api';
+import { POINTS_NAME } from '../../lib/labels';
 
 // correct_index / explanation are NOT sent before you submit (so nobody can read the answers
 // from the network). They arrive in the submit response (or with the questions if you already played).
@@ -20,6 +22,7 @@ function isRetryable(e: unknown): boolean {
 
 export default function GK() {
   const { user } = useAuth();
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');   // the server's text (403, 502, 503, 429...), '' = no error
   const [set, setSet] = useState<DailySet | null>(null);
@@ -94,7 +97,7 @@ export default function GK() {
         setNewBadges(earned);
         setShowBadges(true);
       } else {
-        Alert.alert('🎉 Done!', `+${data.xp_earned} XP earned!`);
+        Alert.alert('🎉 Done!', `+${data.xp_earned} ${POINTS_NAME} earned!`);
       }
     } catch (err: any) {
       if (isSchoolRequiredError(err)) return; // the root layout opens the school code screen
@@ -111,6 +114,27 @@ export default function GK() {
     }
   }
 
+  // NEW: "Finish exam" can be pressed from ANY question. If some questions are not answered, ask first.
+  function confirmFinish() {
+    if (submitted || submitting) return;
+    const left = questions.length - Object.keys(answers).length;
+    Alert.alert(
+      'Finish exam?',
+      left > 0
+        ? `${left} question${left === 1 ? ' is' : 's are'} not answered. Submit anyway? You cannot change your answers after this.`
+        : 'Submit your answers? You cannot change them after this.',
+      [
+        { text: 'Keep going', style: 'cancel' },
+        { text: 'Submit', onPress: () => { void submit(); } },
+      ]
+    );
+  }
+
+  // NEW: way out of the screen after the exam is done
+  function backToHome() {
+    router.replace('/(tabs)' as any);
+  }
+
   if (loading) return <View style={styles.center}><Text>Loading...</Text></View>;
 
   const hasQuiz = !!set && questions.length > 0;
@@ -119,7 +143,6 @@ export default function GK() {
   const isFirst = current === 0;
   const isLast = current >= total - 1;
   const answeredCount = Object.keys(answers).length;
-  const allAnswered = answeredCount === total;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -136,7 +159,7 @@ export default function GK() {
               </View>
             ))}
             {result && result.xp_earned > 0 && (
-              <Text style={styles.modalXp}>+{result.xp_earned} XP earned</Text>
+              <Text style={styles.modalXp}>+{result.xp_earned} {POINTS_NAME} earned</Text>
             )}
             <TouchableOpacity style={styles.modalBtn} onPress={() => setShowBadges(false)}>
               <Text style={styles.modalBtnText}>Awesome!</Text>
@@ -192,7 +215,7 @@ export default function GK() {
               <View style={styles.result}>
                 <Text style={styles.resultLabel}>Your score</Text>
                 <Text style={styles.resultScore}>{result.score} / {result.total}</Text>
-                {result.xp_earned > 0 && <Text style={styles.resultXp}>+{result.xp_earned} XP earned</Text>}
+                {result.xp_earned > 0 && <Text style={styles.resultXp}>+{result.xp_earned} {POINTS_NAME} earned</Text>}
               </View>
             )}
 
@@ -234,29 +257,39 @@ export default function GK() {
 
           {/* Fixed bottom bar: always visible, sits right above the tab bar (the tab bar already handles the phone's bottom buttons) */}
           <View style={styles.footer}>
-            <TouchableOpacity
-              style={[styles.navBtn, styles.prevBtn, isFirst && styles.navBtnDisabled]}
-              disabled={isFirst}
-              onPress={() => goTo(current - 1)}
-            >
-              <Text style={[styles.prevBtnText, isFirst && styles.navBtnTextDisabled]}>Previous</Text>
-            </TouchableOpacity>
+            {/* Row 1: Previous / Next (Next is greyed on the last question) */}
+            <View style={styles.navRow}>
+              <TouchableOpacity
+                style={[styles.navBtn, styles.prevBtn, isFirst && styles.navBtnDisabled]}
+                disabled={isFirst}
+                onPress={() => goTo(current - 1)}
+              >
+                <Text style={[styles.prevBtnText, isFirst && styles.navBtnTextDisabled]}>Previous</Text>
+              </TouchableOpacity>
 
-            {!isLast ? (
-              <TouchableOpacity style={[styles.navBtn, styles.nextBtn]} onPress={() => goTo(current + 1)}>
+              <TouchableOpacity
+                style={[styles.navBtn, styles.nextBtn, isLast && styles.nextBtnDisabled]}
+                disabled={isLast}
+                onPress={() => goTo(current + 1)}
+              >
                 <Text style={styles.nextBtnText}>Next</Text>
               </TouchableOpacity>
-            ) : !submitted ? (
+            </View>
+
+            {/* Row 2: Finish exam (before submit) / Back to Home (after submit). Visible on EVERY question. */}
+            {!submitted ? (
               <TouchableOpacity
-                style={[styles.navBtn, styles.nextBtn, (submitting || !allAnswered) && styles.nextBtnDisabled]}
-                disabled={submitting || !allAnswered}
-                onPress={submit}
+                style={[styles.finishBtn, (submitting || answeredCount === 0) && styles.finishBtnDisabled]}
+                disabled={submitting || answeredCount === 0}
+                onPress={confirmFinish}
               >
-                <Text style={styles.nextBtnText}>{submitting ? 'Submitting...' : `Submit (${answeredCount}/${total})`}</Text>
+                <Text style={styles.finishBtnText}>
+                  {submitting ? 'Submitting...' : `Finish exam (${answeredCount}/${total} answered)`}
+                </Text>
               </TouchableOpacity>
             ) : (
-              <TouchableOpacity style={[styles.navBtn, styles.nextBtn, styles.nextBtnDisabled]} disabled>
-                <Text style={styles.nextBtnText}>Done</Text>
+              <TouchableOpacity style={styles.finishBtn} onPress={backToHome}>
+                <Text style={styles.finishBtnText}>Back to Home</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -305,15 +338,9 @@ const styles = StyleSheet.create({
   optionText: { fontSize: 14, color: '#1e293b' },
   explanation: { fontSize: 12, color: '#64748b', marginTop: 8, lineHeight: 18 },
 
-  // Old styles kept (not used any more: replaced by the Previous / Next bar below)
-  submitBtn: { backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginTop: 8 },
-  submitBtnDisabled: { backgroundColor: '#c7d2fe' },
-  submitBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-
-  // NEW: fixed Previous / Next bar
+  // Fixed bottom bar (2 rows: Previous/Next, then Finish exam / Back to Home)
   footer: {
-    flexDirection: 'row',
-    gap: 12,
+    gap: 10,
     paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 12,
@@ -324,6 +351,7 @@ const styles = StyleSheet.create({
     maxWidth: 640,
     alignSelf: 'center',
   },
+  navRow: { flexDirection: 'row', gap: 12 },
   navBtn: { flex: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
   prevBtn: { backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#c7d2fe' },
   prevBtnText: { color: '#6366f1', fontWeight: '700', fontSize: 15 },
@@ -332,6 +360,9 @@ const styles = StyleSheet.create({
   nextBtnDisabled: { backgroundColor: '#c7d2fe' },
   navBtnDisabled: { opacity: 0.5 },
   navBtnTextDisabled: { color: '#94a3b8' },
+  finishBtn: { backgroundColor: '#10b981', borderRadius: 14, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  finishBtnDisabled: { backgroundColor: '#a7f3d0' },
+  finishBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 
   // NEW: badge popup styles
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 24 },
