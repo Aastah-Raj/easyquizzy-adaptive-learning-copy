@@ -50,6 +50,7 @@ from pydantic import BaseModel
 
 from database import get_db
 from otp_service import issue_otp, verify_otp
+import phone_otp
 from school_service import school_from_code
 
 load_dotenv()
@@ -176,6 +177,8 @@ signup_limiter = _FailureLimiter(max_fails=int(os.getenv("SIGNUPS_PER_IP_PER_HOU
 verify_limiter = _FailureLimiter(max_fails=20, window_seconds=15 * 60)    # wrong codes per email
 school_code_limiter = _FailureLimiter(max_fails=int(os.getenv("SCHOOL_CODE_TRIES_PER_IP", "100")), window_seconds=15 * 60)  # wrong SCHOOL codes per IP
 school_code_user_limiter = _FailureLimiter(max_fails=10, window_seconds=15 * 60)   # wrong SCHOOL codes per signed-in student
+phone_otp_send_limiter = _FailureLimiter(max_fails=10, window_seconds=15 * 60)      # OTP SMS requests per IP
+phone_otp_verify_limiter = _FailureLimiter(max_fails=10, window_seconds=15 * 60)    # wrong phone OTPs per IP
 
 
 def _client_ip(request: Request) -> str:
@@ -198,7 +201,18 @@ class SignupRequest(BaseModel):
     email: str
     password: str
     display_name: str = ""
+    phone: Optional[str] = None          # optional; NOT unique (two students may share a phone). Must have
+                                          # just passed /auth/phone/verify-otp - checked server-side below.
     school_code: Optional[str] = None    # the school's join code; can also be entered later (PATCH /profile/school)
+
+
+class SendPhoneOtpRequest(BaseModel):
+    phone: str
+
+
+class VerifyPhoneOtpRequest(BaseModel):
+    phone: str
+    otp: str
 
 
 class SigninRequest(BaseModel):
@@ -229,7 +243,7 @@ _DUMMY_HASH = bcrypt.hashpw(b"not-a-real-password", bcrypt.gensalt()).decode()
 
 
 def create_user_in_db(db, user_id, email, display_name, onboarded=False, password_hash=None, email_verified=False,
-                      school_id=None):
+                      school_id=None, phone=None, phone_verified=False):
     cur = db.cursor()
     cur.execute(
         "INSERT INTO app_auth.users (id, email, password_hash, email_verified, email_verified_at) "
@@ -237,8 +251,9 @@ def create_user_in_db(db, user_id, email, display_name, onboarded=False, passwor
         (user_id, email, password_hash, email_verified, email_verified),
     )
     cur.execute(
-        "INSERT INTO public.profiles (id, display_name, onboarded, school_id) VALUES (%s, %s, %s, %s)",
-        (user_id, display_name, onboarded, school_id),
+        "INSERT INTO public.profiles (id, display_name, onboarded, school_id, phone, phone_verified) "
+        "VALUES (%s, %s, %s, %s, %s, %s)",
+        (user_id, display_name, onboarded, school_id, phone, phone_verified),
     )
     cur.execute("INSERT INTO public.user_roles (user_id, role) VALUES (%s, 'user')", (user_id,))
     cur.execute("""
@@ -295,6 +310,31 @@ def check_school_code(body: SchoolCodeRequest, request: Request, db=Depends(get_
     return {"school_name": school["name"]}
 
 
+# ─── Phone verification (MSG91 SMS OTP) ───────────────────
+# Collected at signup, shown on the profile - NEVER unique (two students can share a household phone;
+# EMAIL is what must be unique). A phone must pass send-otp then verify-otp within the last 15 minutes
+# (phone_otp.is_recently_verified) for /auth/signup to accept it - the app's own "verified" flag is not
+# trusted by itself.
+@router.post("/phone/send-otp")
+def send_phone_otp(body: SendPhoneOtpRequest, request: Request, db=Depends(get_db)):
+    phone_otp_send_limiter.check(f"phone-otp:{_client_ip(request)}")
+    phone_otp.send_otp(db, body.phone)
+    phone_otp_send_limiter.fail(f"phone-otp:{_client_ip(request)}")  # counts toward the per-IP cap either way
+    return {"message": "A code has been sent to your phone."}
+
+
+@router.post("/phone/verify-otp")
+def verify_phone_otp(body: VerifyPhoneOtpRequest, request: Request, db=Depends(get_db)):
+    key = f"phone-otp-verify:{_client_ip(request)}"
+    phone_otp_verify_limiter.check(key)
+    try:
+        phone_otp.verify_otp(db, body.phone, body.otp)
+    except HTTPException:
+        phone_otp_verify_limiter.fail(key)
+        raise
+    return {"verified": True}
+
+
 # ─── Signup ───────────────────────────────────────────────
 @router.post("/signup")
 def signup(body: SignupRequest, request: Request, db=Depends(get_db)):
@@ -325,11 +365,18 @@ def signup(body: SignupRequest, request: Request, db=Depends(get_db)):
     if exists:
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    phone = None
+    if body.phone:
+        phone = phone_otp.normalize_phone(body.phone)
+        if not phone_otp.is_recently_verified(db, phone):
+            raise HTTPException(status_code=400, detail="Please verify your phone number first.")
+
     hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
     user_id = str(uuid.uuid4())
     try:
         create_user_in_db(db, user_id, email, display_name, onboarded=False, password_hash=hashed,
-                          email_verified=not _verification_required(), school_id=school_id)
+                          email_verified=not _verification_required(), school_id=school_id,
+                          phone=phone, phone_verified=phone is not None)
     except psycopg2.errors.UniqueViolation:
         db.rollback()
         raise HTTPException(status_code=400, detail="Email already registered")

@@ -325,11 +325,23 @@ export const authApi = {
   // signup / signin answer { verification_required: true, email } until the email is verified,
   // and { access_token, user } once it is. school_code (optional) = the code the school gave; a WRONG code
   // is a 400 and no account is made, so check it first with checkSchoolCode().
-  signup: (email: string, password: string, display_name: string, school_code?: string) =>
+  signup: (email: string, password: string, display_name: string, school_code?: string, phone?: string) =>
     authFetch("/auth/signup", {
       method: "POST",
-      body: JSON.stringify({ email, password, display_name, ...(school_code ? { school_code } : {}) }),
+      body: JSON.stringify({
+        email, password, display_name,
+        ...(school_code ? { school_code } : {}),
+        ...(phone ? { phone } : {}),
+      }),
     }),
+
+  // Phone number verification (MSG91 SMS OTP) - a signup step, separate from the email code above.
+  // The phone itself is never unique (only the email is); this just proves the student can receive texts there.
+  sendPhoneOtp: (phone: string) =>
+    authFetch("/auth/phone/send-otp", { method: "POST", body: JSON.stringify({ phone }) }),
+
+  verifyPhoneOtp: (phone: string, otp: string) =>
+    authFetch("/auth/phone/verify-otp", { method: "POST", body: JSON.stringify({ phone, otp }) }),
 
   signin: (email: string, password: string) =>
     authFetch("/auth/signin", {

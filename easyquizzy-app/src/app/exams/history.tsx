@@ -64,7 +64,12 @@ export default function ExamHistoryScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}>
-        <Text style={styles.title}>My exams</Text>
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>My exams</Text>
+          <TouchableOpacity onPress={() => router.push("/exams/report" as any)}>
+            <Text style={styles.link}>My progress</Text>
+          </TouchableOpacity>
+        </View>
 
         {state === "loading" ? <ActivityIndicator color="#6366f1" style={{ marginTop: 30 }} /> : null}
 
@@ -113,7 +118,8 @@ export default function ExamHistoryScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#f8fafc" },
   content: { padding: 20, paddingBottom: 40 },
-  title: { fontSize: 24, fontWeight: "800", color: "#1e293b", marginBottom: 14 },
+  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
+  title: { fontSize: 24, fontWeight: "800", color: "#1e293b" },
   empty: { textAlign: "center", color: "#94a3b8", marginTop: 30 },
   errBox: { backgroundColor: "#fef2f2", borderWidth: 1, borderColor: "#fecaca", borderRadius: 10, padding: 12, marginBottom: 12 },
   errText: { color: "#dc2626", fontSize: 13 },

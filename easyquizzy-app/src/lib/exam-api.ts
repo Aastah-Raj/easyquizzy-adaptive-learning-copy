@@ -34,4 +34,7 @@ export const examApi = {
   review: (attempt_id: string) => apiFetch(`/quiz/exam/attempts/${attempt_id}/review`),
 
   history: (limit = 50, offset = 0) => apiFetch(`/quiz/exam/history?limit=${limit}&offset=${offset}`),
+
+  // The student's own trend across their last few exams, broken down by topic ("cluster")
+  report: (limit = 5) => apiFetch(`/quiz/exam/report?limit=${limit}`),
 };

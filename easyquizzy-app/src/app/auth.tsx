@@ -26,6 +26,7 @@ const SHOW_GOOGLE_SIGNIN = false;
 const GOOGLE_WEB_CLIENT_ID = "775888910291-gaombves3j9c2c3is65vmoaf5b3ks0oe.apps.googleusercontent.com";
 GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID });
 const RESEND_SECONDS = 60;
+const PHONE_RESEND_SECONDS = 30;
 
 // ─── School code helpers ──────────────────────────────────
 // The code is 8 letters/digits, shown as K7M2-QX9P. Dashes, spaces and small letters are ignored.
@@ -60,6 +61,14 @@ export default function AuthScreen() {
   const [info, setInfo] = useState("");
   const [cooldown, setCooldown] = useState(0);
   const [slow, setSlow] = useState(false);
+  // Phone number (signup only): collected, but NEVER required to be unique - only the email is.
+  // Verified with an SMS OTP (MSG91) before the account is actually created, same gate email verification
+  // already goes through, just as a step earlier in signup.
+  const [phone, setPhone] = useState("");
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false);
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [phoneCooldown, setPhoneCooldown] = useState(0);
   // school code (signup only, optional)
   const [schoolCode, setSchoolCode] = useState("");      // normalized: letters/digits only, up to 8
   const [schoolName, setSchoolName] = useState("");      // filled when the server says the code is valid
@@ -73,6 +82,12 @@ export default function AuthScreen() {
     const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
     return () => clearTimeout(t);
   }, [cooldown]);
+
+  useEffect(() => {
+    if (phoneCooldown <= 0) return;
+    const t = setTimeout(() => setPhoneCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [phoneCooldown]);
 
   // a sleeping server needs up to ~2 minutes: after a few seconds tell the person why it takes long
   useEffect(() => {
@@ -142,15 +157,95 @@ export default function AuthScreen() {
     setMode("verify");
   };
 
+  // Phone OTP is the one thing that can be resent/retried without touching email+password, so its own
+  // helper sends the SMS and starts the resend cooldown; the OTP step's render below calls it directly.
+  const sendPhoneCode = async () => {
+    setBusy(true);
+    try {
+      await authApi.sendPhoneOtp(phone.trim());
+      setPhoneOtpSent(true);
+      setPhoneCooldown(PHONE_RESEND_SECONDS);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not send the code");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resendPhoneCode = async () => {
+    if (phoneCooldown > 0 || busy) return;
+    setError("");
+    setInfo("");
+    await sendPhoneCode();
+  };
+
+  // The actual account creation, called once the phone has passed its OTP check.
+  const doSignup = async () => {
+    setBusy(true);
+    try {
+      // a WRONG school code would make the server refuse the signup, so the code is checked first
+      if (schoolCode && !schoolName) {
+        const ok = await checkSchool(schoolCode);
+        if (!ok) {
+          setError("Please enter a valid school code, or leave it empty.");
+          return;
+        }
+      }
+      const data = await authApi.signup(email.trim(), password, name.trim(), schoolCode || undefined, phone.trim());
+      if (isVerificationRequired(data)) {
+        goToVerify(data);
+        return;
+      }
+      await finishLogin(data);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyPhoneCode = async () => {
+    setError("");
+    if (!phoneOtp.trim() || phoneOtp.trim().length < 4) {
+      setError("Enter the code texted to your phone");
+      return;
+    }
+    setBusy(true);
+    try {
+      await authApi.verifyPhoneOtp(phone.trim(), phoneOtp.trim());
+      setPhoneVerified(true);
+      await doSignup();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not verify the code");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async () => {
     setError("");
     setInfo("");
+
+    // mid phone-OTP step: this button verifies the code (and, on success, goes straight into doSignup)
+    if (needsPhoneVerify) {
+      await verifyPhoneCode();
+      return;
+    }
+
     if (!email.trim() || !password.trim()) {
       setError("Email and password are required");
       return;
     }
     if (mode === "signup" && !name.trim()) {
       setError("Please enter your name");
+      return;
+    }
+    if (mode === "signup" && !phone.trim()) {
+      setError("Please enter your mobile number");
+      return;
+    }
+    if (mode === "signup" && !/^\d{10}$/.test(phone.trim())) {
+      setError("Enter a valid 10-digit mobile number");
       return;
     }
     if (mode === "signup" && password.length < 8) {
@@ -165,33 +260,30 @@ export default function AuthScreen() {
       setError("The school code has 8 letters/digits, like K7M2-QX9P. You can also leave it empty and add it later.");
       return;
     }
-    setBusy(true);
-    try {
-      let data;
-      if (mode === "signin") {
-        data = await authApi.signin(email.trim(), password);
-      } else {
-        // a WRONG code would make the server refuse the signup, so the code is checked first
-        if (schoolCode && !schoolName) {
-          const ok = await checkSchool(schoolCode);
-          if (!ok) {
-            setError("Please enter a valid school code, or leave it empty.");
-            return;
-          }
+
+    if (mode === "signin") {
+      setBusy(true);
+      try {
+        const data = await authApi.signin(email.trim(), password);
+        if (isVerificationRequired(data)) {
+          goToVerify(data);
+          return;
         }
-        data = await authApi.signup(email.trim(), password, name.trim(), schoolCode || undefined);
+        await finishLogin(data);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Something went wrong");
+      } finally {
+        setBusy(false);
       }
-      if (isVerificationRequired(data)) {
-        goToVerify(data);
-        return;
-      }
-      await finishLogin(data);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Something went wrong";
-      setError(msg);
-    } finally {
-      setBusy(false);
+      return;
     }
+
+    // signup: the phone must be verified by SMS OTP before the account is created
+    if (!phoneVerified) {
+      await sendPhoneCode();
+      return;
+    }
+    await doSignup();
   };
 
   const verify = async () => {
@@ -261,6 +353,7 @@ export default function AuthScreen() {
   };
 
   const isVerify = mode === "verify";
+  const needsPhoneVerify = mode === "signup" && phoneOtpSent && !phoneVerified;
 
   return (
     <KeyboardAvoidingView
@@ -275,7 +368,9 @@ export default function AuthScreen() {
 
         <View style={styles.card}>
           <Text style={styles.title}>
-            {isVerify ? "Verify your email" : mode === "signin" ? "Welcome back!" : "Create your account"}
+            {isVerify ? "Verify your email"
+              : needsPhoneVerify ? "Verify your phone"
+              : mode === "signin" ? "Welcome back!" : "Create your account"}
           </Text>
 
           {error ? (
@@ -325,10 +420,47 @@ export default function AuthScreen() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={() => { setMode("signin"); setCode(""); setError(""); setInfo(""); }}
+                onPress={() => {
+                  setMode("signin"); setCode(""); setError(""); setInfo("");
+                  setPhoneOtpSent(false); setPhoneOtp(""); setPhoneVerified(false); setPhoneCooldown(0);
+                }}
                 style={styles.switchBtn}
               >
                 <Text style={styles.switchText}>Back to sign in</Text>
+              </TouchableOpacity>
+            </>
+          ) : needsPhoneVerify ? (
+            <>
+              <Text style={styles.verifyHint}>We texted a code to +91 {phone}</Text>
+              <View style={styles.field}>
+                <Text style={styles.label}>Mobile verification code</Text>
+                <TextInput
+                  style={[styles.input, styles.codeInput]}
+                  value={phoneOtp}
+                  onChangeText={(t: string) => setPhoneOtp(t.replace(/[^0-9]/g, "").slice(0, 6))}
+                  placeholder="------"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  autoFocus
+                />
+              </View>
+
+              <TouchableOpacity style={styles.btn} onPress={submit} disabled={busy}>
+                {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Verify number</Text>}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => { setPhoneOtpSent(false); setPhoneOtp(""); setPhoneCooldown(0); setError(""); }}
+                disabled={busy}
+                style={styles.switchBtn}
+              >
+                <Text style={styles.switchText}>Wrong number? Go back</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity onPress={resendPhoneCode} disabled={busy || phoneCooldown > 0} style={styles.switchBtn}>
+                <Text style={[styles.switchText, phoneCooldown > 0 && styles.disabledText]}>
+                  {phoneCooldown > 0 ? `Resend code in ${phoneCooldown}s` : "Resend code"}
+                </Text>
               </TouchableOpacity>
             </>
           ) : (
@@ -343,6 +475,24 @@ export default function AuthScreen() {
                     placeholder="Your name"
                     autoCapitalize="words"
                   />
+                </View>
+              )}
+
+              {mode === "signup" && (
+                <View style={styles.field}>
+                  <Text style={styles.label}>Mobile number</Text>
+                  <View style={styles.phoneRow}>
+                    <Text style={styles.phonePrefix}>+91</Text>
+                    <TextInput
+                      style={[styles.input, styles.phoneInput]}
+                      value={phone}
+                      onChangeText={(t: string) => setPhone(t.replace(/[^0-9]/g, "").slice(0, 10))}
+                      placeholder="98765 43210"
+                      keyboardType="number-pad"
+                      maxLength={10}
+                    />
+                  </View>
+                  <Text style={styles.hint}>We'll text you a code to verify this number.</Text>
                 </View>
               )}
 
@@ -420,7 +570,7 @@ export default function AuthScreen() {
                   <ActivityIndicator color="#fff" />
                 ) : (
                   <Text style={styles.btnText}>
-                    {mode === "signin" ? "Sign in" : "Create account"}
+                    {mode === "signin" ? "Sign in" : "Continue"}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -441,7 +591,10 @@ export default function AuthScreen() {
               ) : null}
 
               <TouchableOpacity
-                onPress={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); setInfo(""); }}
+                onPress={() => {
+                  setMode(mode === "signin" ? "signup" : "signin"); setError(""); setInfo("");
+                  setPhoneOtpSent(false); setPhoneOtp(""); setPhoneVerified(false); setPhoneCooldown(0);
+                }}
                 style={styles.switchBtn}
               >
                 <Text style={styles.switchText}>
@@ -513,6 +666,9 @@ const styles = StyleSheet.create({
   passwordWrap: { position: "relative", justifyContent: "center" },
   passwordInput: { paddingRight: 46 },
   eyeBtn: { position: "absolute", right: 14, top: 0, bottom: 0, justifyContent: "center" },
+  phoneRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  phonePrefix: { fontSize: 15, fontWeight: "700", color: "#475569" },
+  phoneInput: { flex: 1 },
   schoolInput: { letterSpacing: 2, fontWeight: "600" },
   codeInput: { fontSize: 24, letterSpacing: 8, textAlign: "center", fontWeight: "700" },
   forgotBtn: { alignItems: "flex-end", marginBottom: 8, marginTop: -8 },
