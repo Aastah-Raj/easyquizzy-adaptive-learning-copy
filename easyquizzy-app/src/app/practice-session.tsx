@@ -137,6 +137,7 @@ function PracticeRun() {
       savedRef.current = true;
       const byLevel: Record<string, Tally> = {};
       const bySubject: Record<string, Tally> = {};
+      const byTopic: Record<string, Tally> = {};
       let right = 0;
       let shown = 0;
       items.forEach((it, i) => {
@@ -150,6 +151,12 @@ function PracticeRun() {
         const s = (bySubject[it.q.sub] = bySubject[it.q.sub] ?? { right: 0, shown: 0 });
         s.shown += 1;
         if (ok) s.right += 1;
+        // topic (Grammar, Spelling ...): only when the pack carries it
+        if (it.q.ch) {
+          const t = (byTopic[it.q.ch] = byTopic[it.q.ch] ?? { right: 0, shown: 0 });
+          t.shown += 1;
+          if (ok) t.right += 1;
+        }
       });
       if (shown > 0) {
         const rec: PracticeRecord = {
@@ -163,6 +170,7 @@ function PracticeRun() {
           path: adaptive ? items.map((it) => (it.band ?? 0) + 1) : undefined,
           byLevel,
           bySubject,
+          byTopic: Object.keys(byTopic).length > 0 ? byTopic : undefined,
         };
         void savePractice(String(user?.id ?? 'guest'), rec);
       }

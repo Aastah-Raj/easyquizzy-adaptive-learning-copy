@@ -3,19 +3,14 @@ import { useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { patchUser } from '../hooks/useAuth';
 import { profileApi } from '../lib/api';
-import { POINTS_NAME } from '../lib/labels';
 
 const EXAMS = ['UPSC', 'SSC', 'Banking', 'CAT', 'GRE', 'GMAT', 'JEE', 'NEET', 'Coding interviews', 'GK'];
-const MODES = [
-  { value: 'standard', title: 'Standard', desc: 'Clean, professional UI.' },
-  { value: 'gamified', title: 'Gamified', desc: `Streaks, ${POINTS_NAME}, vivid colors.` },
-];
+// There is only one look now (Standard). The server still gets ui_mode = 'standard' so nothing else has to change.
+const UI_MODE = 'standard';
 
 export default function Onboarding() {
   const router = useRouter();
-  const [step, setStep] = useState(0);
   const [exams, setExams] = useState<string[]>([]);
-  const [uiMode, setUiMode] = useState('standard');
   const [busy, setBusy] = useState(false);
 
   function toggleExam(e: string) {
@@ -25,10 +20,10 @@ export default function Onboarding() {
   async function finish() {
     setBusy(true);
     try {
-      await profileApi.onboard(exams, uiMode);
+      await profileApi.onboard(exams, UI_MODE);
       // the whole app knows at once that onboarding is done (otherwise Home could still see the old
       // "not onboarded" user for a few seconds and send the student back here)
-      await patchUser({ onboarded: true, target_exams: exams, ui_mode: uiMode });
+      await patchUser({ onboarded: true, target_exams: exams, ui_mode: UI_MODE });
       router.replace('/(tabs)' as any);
     } catch (err: any) {
       alert(err.message);
@@ -39,18 +34,10 @@ export default function Onboarding() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Progress */}
-      <View style={styles.progress}>
-        {[0, 1].map(i => (
-          <View key={i} style={[styles.progressBar, i <= step ? styles.progressActive : styles.progressInactive]} />
-        ))}
-      </View>
-
       <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
-        {step === 0 && (
-          <View>
+        <View>
             <Text style={styles.title}>What are you preparing for?</Text>
-            <Text style={styles.subtitle}>Pick all that apply — you can change this later.</Text>
+            <Text style={styles.subtitle}>Pick all that apply.</Text>
             <View style={styles.grid}>
               {EXAMS.map(e => (
                 <TouchableOpacity
@@ -63,40 +50,16 @@ export default function Onboarding() {
               ))}
             </View>
           </View>
-        )}
 
-        {step === 1 && (
-          <View>
-            <Text style={styles.title}>Pick your vibe</Text>
-            <Text style={styles.subtitle}>Two looks — same powerful engine.</Text>
-            <View style={styles.modeList}>
-              {MODES.map(m => (
-                <TouchableOpacity
-                  key={m.value}
-                  style={[styles.modeCard, uiMode === m.value && styles.modeCardActive]}
-                  onPress={() => setUiMode(m.value)}
-                >
-                  <Text style={styles.modeTitle}>{m.title}</Text>
-                  <Text style={styles.modeDesc}>{m.desc}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        )}
       </ScrollView>
 
       <View style={styles.footer}>
-        {step === 1 && (
-          <TouchableOpacity style={styles.backBtn} onPress={() => setStep(0)}>
-            <Text style={styles.backBtnText}>Back</Text>
-          </TouchableOpacity>
-        )}
         <TouchableOpacity
-          style={[styles.nextBtn, (step === 0 && exams.length === 0) && styles.nextBtnDisabled]}
-          disabled={step === 0 && exams.length === 0}
-          onPress={() => step === 0 ? setStep(1) : finish()}
+          style={[styles.nextBtn, exams.length === 0 && styles.nextBtnDisabled]}
+          disabled={exams.length === 0 || busy}
+          onPress={finish}
         >
-          <Text style={styles.nextBtnText}>{busy ? 'Loading...' : step === 0 ? 'Continue' : 'Finish'}</Text>
+          <Text style={styles.nextBtnText}>{busy ? 'Loading...' : 'Finish'}</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>

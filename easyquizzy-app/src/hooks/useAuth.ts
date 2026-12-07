@@ -32,6 +32,7 @@ export interface User {
 //   "unreachable" - there is a login token but the server did not answer and no user is saved: show "Can't reach the server"
 //   others        - a screen to open
 // (The "enter the email code" step happens BEFORE any session exists, inside /auth, so it counts as "/auth".)
+// "/school" and "/onboarding" are kept in the type so old code still compiles, but nextRoute() does not return them any more.
 export type NextRoute = "wait" | "unreachable" | "/auth" | "/school" | "/onboarding" | "/(tabs)";
 
 interface AuthState {
@@ -41,7 +42,7 @@ interface AuthState {
   loading: boolean;
   serverWaking: boolean; // the server did not answer (asleep / no network); we keep trying, the person stays logged in
   serverUnreachable: boolean; // token on the phone, no saved user, all retries failed: NOT a logout, show a retry screen
-  needsSchool: boolean; // signed in, but has no school yet -> show the "enter your school code" screen before Home
+  needsSchool: boolean; // signed in, but has no school (yet). NOT a block any more: only the school-based screens use it
   route: NextRoute; // nextRoute() of the values above
   signOut: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -51,13 +52,12 @@ export function nextRoute(s: {
   user: User | null;
   loading: boolean;
   serverUnreachable: boolean;
-  needsSchool: boolean;
 }): NextRoute {
   if (s.loading) return "wait";
   if (!s.user) return s.serverUnreachable ? "unreachable" : "/auth"; // (a) not signed in, (b) token but no server
-  if (s.needsSchool) return "/school"; // (d)
-  if (!s.user.onboarded) return "/onboarding"; // (e)
-  return "/(tabs)"; // (f)
+  // A school is OPTIONAL now (it can be added or changed later from Profile) and the onboarding step (exams, look) is gone:
+  // everybody who is signed in goes straight to the tabs.
+  return "/(tabs)";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -65,11 +65,12 @@ export function nextRoute(s: {
 //   1. setSession(res): login / verify-email / Google screens call it instead of saveSession + refreshUser. It saves the
 //      token AND shows the new user to the whole app at once; /auth/me then runs in the background (roles etc.).
 //   2. serverUnreachable: a token but no saved user and every retry failed -> NOT "logged out" any more, a retry screen.
-//   3. nextRoute(): the one place that decides login / retry / school / onboarding / home.
+//   3. nextRoute(): the one place that decides login / retry / home.
 //   4. signOut / a 401 clear everything of the old person (listeners added with onSignOut, the pending retry, the
 //      request in flight), so the next person never sees old data.
 //   5. A 401 from ANY normal api call (quiz, GK, battle, exams, ...) makes a forced /auth/me check right away (onUnauthorized).
 //   6. User type: roles optional, is_guest removed (the backend does not send it any more).
+//   7. NEW: no onboarding step and no forced school step. Every user is shown as onboarded (see setSnap).
 // Kept: logout ONLY on 401, one shared session, retry plan, patchUser.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -79,6 +80,9 @@ let snap: Snapshot = { user: null, loading: true, serverWaking: false, serverUnr
 const listeners = new Set<(s: Snapshot) => void>();
 
 function setSnap(patch: Partial<Snapshot>) {
+  // The onboarding step does not exist any more, so every user counts as onboarded. This way no screen (Home, tabs, ...)
+  // that still looks at user.onboarded can send the student to an onboarding page again.
+  if (patch.user) patch = { ...patch, user: { ...patch.user, onboarded: true } };
   snap = { ...snap, ...patch };
   listeners.forEach((l) => l(snap));
 }
@@ -291,7 +295,7 @@ export function useAuth(): AuthState {
     serverWaking: state.serverWaking,
     serverUnreachable: state.serverUnreachable,
     needsSchool,
-    route: nextRoute({ user, loading, serverUnreachable: state.serverUnreachable, needsSchool }),
+    route: nextRoute({ user, loading, serverUnreachable: state.serverUnreachable }),
     signOut,
     refreshUser,
   };

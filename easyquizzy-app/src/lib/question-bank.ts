@@ -19,6 +19,7 @@ export type PackQuestion = {
   d: number;      // difficulty
   lv: string;     // level code: PRE_A1, A1, A2, B1, B2, C1, C2
   sub: string;    // subject code
+  ch?: string;    // topic (Grammar, Spelling ...), only when the pack has it
 };
 
 export type Pack = {

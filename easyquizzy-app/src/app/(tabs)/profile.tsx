@@ -146,7 +146,7 @@ const pctOf = (right: number, shown: number) => (shown > 0 ? Math.round((right /
 // green = strong, amber = so-so, red = weak
 const colorFor = (p: number) => (p >= 70 ? '#10b981' : p >= 40 ? '#f59e0b' : '#ef4444');
 
-function mergeTallies(records: PracticeRecord[], key: 'byLevel' | 'bySubject'): Record<string, Tally> {
+function mergeTallies(records: PracticeRecord[], key: 'byLevel' | 'bySubject' | 'byTopic'): Record<string, Tally> {
   const out: Record<string, Tally> = {};
   for (const r of records) {
     for (const [code, t] of Object.entries(r[key] ?? {})) {
@@ -158,22 +158,37 @@ function mergeTallies(records: PracticeRecord[], key: 'byLevel' | 'bySubject'): 
   return out;
 }
 
-function BarRow({ label, right, shown }: { label: string; right: number; shown: number }) {
+// stacked = the label sits on its own line above the bar (for long names such as "Prepositions & phrasal verbs")
+function BarRow({ label, right, shown, stacked }: { label: string; right: number; shown: number; stacked?: boolean }) {
   const p = pctOf(right, shown);
-  return (
-    <View style={styles.barRow}>
-      <Text style={styles.barLabel} numberOfLines={1}>{label}</Text>
+  const bar = (
+    <>
       <View style={styles.barTrack}>
         <View style={[styles.barFill, { width: `${Math.max(p, 2)}%`, backgroundColor: colorFor(p) }]} />
       </View>
       <Text style={styles.barValue}>{p}%</Text>
       <Text style={styles.barCount}>{right}/{shown}</Text>
+    </>
+  );
+  if (stacked) {
+    return (
+      <View style={{ marginBottom: 8 }}>
+        <Text style={styles.barLabelWide}>{label}</Text>
+        <View style={[styles.barRow, { marginBottom: 0 }]}>{bar}</View>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.barRow}>
+      <Text style={styles.barLabel} numberOfLines={1}>{label}</Text>
+      {bar}
     </View>
   );
 }
 
 function MyProgress({ records }: { records: PracticeRecord[] }) {
   const [showAll, setShowAll] = useState(false);
+  const [showAllTopics, setShowAllTopics] = useState(false);
 
   if (records.length === 0) {
     return (
@@ -210,6 +225,13 @@ function MyProgress({ records }: { records: PracticeRecord[] }) {
   const subjectCodes = Object.keys(subjects);
   const listed = records.slice(0, showAll ? 30 : 5);
 
+  // topics, the weakest first (a tie goes to the topic with more answers)
+  const topics = mergeTallies(records, 'byTopic');
+  const topicCodes = Object.keys(topics).sort(
+    (a, b) => pctOf(topics[a].right, topics[a].shown) - pctOf(topics[b].right, topics[b].shown) || topics[b].shown - topics[a].shown
+  );
+  const topicsShown = showAllTopics ? topicCodes : topicCodes.slice(0, 6);
+
   return (
     <>
       <Text style={styles.sectionTitle}>My Progress</Text>
@@ -242,6 +264,19 @@ function MyProgress({ records }: { records: PracticeRecord[] }) {
           <>
             <Text style={styles.progLabel}>By subject</Text>
             {subjectCodes.map((c) => <BarRow key={c} label={subjectName(c)} right={subjects[c].right} shown={subjects[c].shown} />)}
+          </>
+        ) : null}
+
+        {topicCodes.length > 0 ? (
+          <>
+            <Text style={styles.progLabel}>By topic (weakest first)</Text>
+            {topicsShown.map((c) => <BarRow key={c} label={c} right={topics[c].right} shown={topics[c].shown} stacked />)}
+            <Text style={styles.progHint}>More practice makes this more accurate.</Text>
+            {topicCodes.length > 6 ? (
+              <TouchableOpacity onPress={() => setShowAllTopics((v) => !v)} style={styles.showMoreBtn}>
+                <Text style={styles.showMoreText}>{showAllTopics ? 'Show fewer topics' : `Show all topics (${topicCodes.length})`}</Text>
+              </TouchableOpacity>
+            ) : null}
           </>
         ) : null}
 
@@ -326,6 +361,7 @@ const styles = StyleSheet.create({
   trendBar: { width: '70%', borderRadius: 4 },
   barRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
   barLabel: { width: 64, fontSize: 12, fontWeight: '600', color: '#334155' },
+  barLabelWide: { fontSize: 12, fontWeight: '600', color: '#334155', marginBottom: 4 },
   barTrack: { flex: 1, height: 8, backgroundColor: '#e2e8f0', borderRadius: 4, overflow: 'hidden' },
   barFill: { height: 8, borderRadius: 4 },
   barValue: { width: 36, textAlign: 'right', fontSize: 12, fontWeight: '800', color: '#1e293b' },

@@ -17,6 +17,7 @@ export type PracticeRecord = {
   path?: number[];                     // adaptive only: the difficulty level (1-5) of every question, in order
   byLevel: Record<string, Tally>;      // language level of the questions (PRE_A1, A1 ...)
   bySubject: Record<string, Tally>;    // subject code of the questions
+  byTopic?: Record<string, Tally>;     // topic of the questions (Grammar, Spelling ...): only practices made after the topics were added have it
 };
 
 const KEY_PREFIX = 'eq_practice_history_v1:';
