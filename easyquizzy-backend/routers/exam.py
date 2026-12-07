@@ -114,6 +114,21 @@ def _f(x) -> Optional[float]:
     return float(x) if x is not None else None
 
 
+def _trend(values: list) -> str:
+    """"improving"/"declining"/"stable" from the first and last available (non-null) points of a
+    series read left-to-right (oldest -> newest). Needs at least 2 points; a flat run within +-7
+    accuracy points counts as "stable" rather than noise being read as a trend."""
+    points = [v for v in values if v is not None]
+    if len(points) < 2:
+        return "insufficient_data"
+    diff = points[-1] - points[0]
+    if diff > 0.07:
+        return "improving"
+    if diff < -0.07:
+        return "declining"
+    return "stable"
+
+
 def _parse_dt(value) -> Optional[datetime]:
     if value is None:
         return None
@@ -724,6 +739,73 @@ def exam_history(limit: int = 50, offset: int = 0, user=Depends(get_current_user
             for r in rows
         ],
     }
+
+
+# ─── Trend report: the student's own performance across their last few exams, broken down by
+# topic ("cluster") - e.g. "improving in Algebra, declining in Grammar" rather than one flat number ───
+@router.get("/report")
+def exam_report(limit: int = 5, user=Depends(get_current_user), db=Depends(get_db)):
+    limit = max(1, min(limit, 20))
+    uid = user["sub"]
+    cur = db.cursor()
+    try:
+        _expire_due(db, cur, "user_id = %s", [uid])
+        cur.execute(
+            """SELECT id, assessment_snapshot ->> 'name', accuracy, marks, max_marks, submitted_at, questions_snapshot
+               FROM public.exam_attempts
+               WHERE user_id = %s AND assessment_id IS NOT NULL AND status IN ('submitted', 'expired')
+               ORDER BY submitted_at DESC NULLS LAST LIMIT %s""",
+            (uid, limit),
+        )
+        rows = cur.fetchall()
+        rows.reverse()  # oldest first, so the trend reads left-to-right like a timeline
+
+        by_attempt = {}
+        if rows:
+            attempt_ids = [str(r[0]) for r in rows]
+            cur.execute(
+                "SELECT attempt_id, question_id, is_correct FROM public.responses WHERE attempt_id = ANY(%s)",
+                (attempt_ids,),
+            )
+            for attempt_id, question_id, is_correct in cur.fetchall():
+                by_attempt.setdefault(str(attempt_id), {})[str(question_id)] = bool(is_correct)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        cur.close()
+
+    if not rows:
+        return {"exams": [], "clusters": [], "overall_trend": "insufficient_data"}
+
+    exams = []
+    per_exam_topic_accuracy = []
+    all_topics = []
+    for attempt_id, name, accuracy, marks, max_marks, submitted_at, snapshot in rows:
+        exams.append({
+            "id": str(attempt_id), "name": name, "accuracy": _f(accuracy),
+            "marks": _f(marks), "max_marks": _f(max_marks), "submitted_at": _iso(submitted_at),
+        })
+        answered = by_attempt.get(str(attempt_id), {})
+        tally = {}  # topic -> [correct, total]
+        for q in (snapshot or []):
+            topic = q.get("topic") or "General"
+            bucket = tally.setdefault(topic, [0, 0])
+            bucket[1] += 1
+            if answered.get(str(q["id"])):
+                bucket[0] += 1
+        topic_accuracy = {topic: (c / t if t else None) for topic, (c, t) in tally.items()}
+        per_exam_topic_accuracy.append(topic_accuracy)
+        for topic in topic_accuracy:
+            if topic not in all_topics:
+                all_topics.append(topic)
+
+    clusters = []
+    for topic in all_topics:
+        series = [exam_topics.get(topic) for exam_topics in per_exam_topic_accuracy]
+        clusters.append({"topic": topic, "accuracy_by_exam": series, "trend": _trend(series)})
+    overall_series = [e["accuracy"] for e in exams]
+    return {"exams": exams, "clusters": clusters, "overall_trend": _trend(overall_series)}
 
 
 # ─── Organiser tools (secret header) ───────────────────────────

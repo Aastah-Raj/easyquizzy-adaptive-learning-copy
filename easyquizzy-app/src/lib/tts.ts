@@ -13,10 +13,15 @@ import * as ExpoSpeech from 'expo-speech';
 // Matches all standard emoji Unicode blocks plus markdown bullets/markers so TTS never reads them aloud.
 const EMOJI_RE = /[☀-➿\u{1F300}-\u{1FAFF}\u{2702}-\u{27B0}️‍⃣❤♥♦♣♠]/gu;
 const DEVANAGARI_RE = /[ऀ-ॿ]/;
+// Fill-in-the-blank questions use runs of underscores ("The capital is _____") - the OS TTS engine
+// would otherwise read each one aloud as the word "underscore", so they're dropped, leaving a natural
+// pause from the surrounding spaces instead.
+const UNDERSCORE_RE = /_+/g;
 
 function clean(text: string): string {
   return text
     .replace(EMOJI_RE, '')
+    .replace(UNDERSCORE_RE, ' ')
     .replace(/\*\*(.*?)\*\*/g, '$1')
     .replace(/\*(.*?)\*/g, '$1')
     .replace(/#{1,6}\s/g, '')
@@ -24,6 +29,33 @@ function clean(text: string): string {
     .replace(/\.{2,}/g, '.')
     .replace(/  +/g, ' ')
     .trim();
+}
+
+type Voice = { identifier: string; language: string; quality?: string };
+
+let _voicesPromise: Promise<Voice[]> | null = null;
+function loadVoices(): Promise<Voice[]> {
+  if (!_voicesPromise) {
+    _voicesPromise = ExpoSpeech.getAvailableVoicesAsync().catch(() => []);
+  }
+  return _voicesPromise;
+}
+
+// Picks a real voice for `language` instead of just passing the language tag to whatever the default
+// engine/voice is - on many devices the default voice mispronounces non-English locales (flat, accented
+// "robot Hindi"). Prefers an exact locale match in "Enhanced" quality, then any match for that locale,
+// then any voice at all for that language family (e.g. any "hi-*" for "hi-IN").
+async function pickVoice(language: string): Promise<string | undefined> {
+  const voices = await loadVoices();
+  if (!voices.length) return undefined;
+
+  const exact = voices.filter(v => v.language?.toLowerCase() === language.toLowerCase());
+  const family = voices.filter(v => v.language?.toLowerCase().startsWith(language.split('-')[0].toLowerCase()));
+  const pool = exact.length ? exact : family;
+  if (!pool.length) return undefined;
+
+  const enhanced = pool.find(v => (v.quality ?? '').toLowerCase() === 'enhanced');
+  return (enhanced ?? pool[0]).identifier;
 }
 
 function chunkForSpeech(text: string, maxLen: number): string[] {
@@ -56,7 +88,11 @@ export async function speak(text: string): Promise<void> {
   const myToken = ++_speechToken;
   ExpoSpeech.stop();
 
-  const language = DEVANAGARI_RE.test(cleaned) ? 'hi-IN' : 'en-IN';
+  const isHindi = DEVANAGARI_RE.test(cleaned);
+  const language = isHindi ? 'hi-IN' : 'en-IN';
+  const voice = await pickVoice(language);
+  if (myToken !== _speechToken) return; // superseded while we were awaiting the voice list
+
   const maxLen = ExpoSpeech.maxSpeechInputLength > 0 ? ExpoSpeech.maxSpeechInputLength : 3500;
   const chunks = chunkForSpeech(cleaned, maxLen);
 
@@ -65,8 +101,9 @@ export async function speak(text: string): Promise<void> {
     await new Promise<void>(resolve => {
       ExpoSpeech.speak(chunk, {
         language,
+        voice,
         pitch: 1.0,
-        rate: 0.95,
+        rate: isHindi ? 0.9 : 0.95,
         onDone: resolve,
         onStopped: resolve,
         onError: () => resolve(),
