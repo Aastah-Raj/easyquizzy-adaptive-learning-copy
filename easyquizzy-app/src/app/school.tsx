@@ -1,26 +1,25 @@
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
-    ActivityIndicator,
-    KeyboardAvoidingView, Platform, ScrollView,
-    StyleSheet,
-    Text, TextInput, TouchableOpacity,
-    View
+  ActivityIndicator,
+  KeyboardAvoidingView, Platform, ScrollView,
+  StyleSheet,
+  Text, TextInput, TouchableOpacity,
+  View
 } from "react-native";
 import { patchUser, useAuth } from "../hooks/useAuth";
 import { ApiError, authApi, profileApi } from "../lib/api";
 
-// "Enter your school code": the screen a signed-in student sees BEFORE Home when he has no school yet
-// (students who signed up with Google, students who existed before schools, or anybody the server answered with
-// "Please choose your school first."). The root layout (_layout.tsx) sends them here.
-// The code is 8 letters/digits, shown as K7M2-QX9P. A school can NOT be changed after it was chosen.
+// "Enter your school code". A school is OPTIONAL: nobody is sent here any more. A student opens this screen himself
+// (for example from the English tab) to add his school. The school can be changed later from Profile.
+// The code is 8 letters/digits, shown as K7M2-QX9P.
 
 const normalizeCode = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
 const formatCode = (n: string) => (n.length > 4 ? `${n.slice(0, 4)}-${n.slice(4)}` : n);
 
 export default function SchoolScreen() {
   const router = useRouter();
-  const { user, loading, signOut, refreshUser } = useAuth();
+  const { user, loading, refreshUser } = useAuth();
   const [code, setCode] = useState("");           // normalized
   const [schoolName, setSchoolName] = useState("");
   const [checking, setChecking] = useState(false);
@@ -28,7 +27,12 @@ export default function SchoolScreen() {
   const [error, setError] = useState("");
   const latestCode = useRef("");
 
-  // Where to go: not signed in -> sign-in page. Has a school now -> on to onboarding / Home.
+  const leave = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)" as any);
+  };
+
+  // Not signed in -> sign-in page. Has a school now -> back to the app.
   useEffect(() => {
     if (loading) return;
     if (!user) {
@@ -36,9 +40,9 @@ export default function SchoolScreen() {
       return;
     }
     if (user.school_id) {
-      router.replace((user.onboarded ? "/(tabs)" : "/onboarding") as any);
+      router.replace("/(tabs)" as any);
     }
-  }, [loading, user?.id, user?.school_id, user?.onboarded]);
+  }, [loading, user?.id, user?.school_id]);
 
   const check = async (c: string) => {
     setChecking(true);
@@ -79,8 +83,8 @@ export default function SchoolScreen() {
         setSchoolName(name);
       }
       const res = await profileApi.setSchool(code);
-      // the whole app knows the school at once; the effect above then opens onboarding / Home
-      await patchUser({ school_id: res.school_id, school_name: name });
+      // the whole app knows the school at once; the effect above then goes back to the app
+      await patchUser({ school_id: res.school_id, school_name: res.school_name ?? name });
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 409) {
         // the school was already set (for example on another phone): just read it again
@@ -91,10 +95,6 @@ export default function SchoolScreen() {
     } finally {
       setJoining(false);
     }
-  };
-
-  const logout = async () => {
-    await signOut(); // the effect above then opens the sign-in page
   };
 
   if (loading || !user || user.school_id) {
@@ -118,7 +118,8 @@ export default function SchoolScreen() {
         <View style={styles.card}>
           <Text style={styles.title}>Enter your school code</Text>
           <Text style={styles.body}>
-            Your school (or teacher) gave you a code like K7M2-QX9P. You need it to play. You can not change your school later.
+            Your school (or teacher) gave you a code like K7M2-QX9P. It opens the daily English quiz of your school.
+            You can skip this now and add or change your school later from Profile.
           </Text>
 
           {error ? (
@@ -147,8 +148,8 @@ export default function SchoolScreen() {
             {joining ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Join school</Text>}
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={logout} disabled={joining} style={styles.switchBtn}>
-            <Text style={styles.switchText}>Sign out ({user.email})</Text>
+          <TouchableOpacity onPress={leave} disabled={joining} style={styles.switchBtn}>
+            <Text style={styles.switchText}>Skip for now</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>

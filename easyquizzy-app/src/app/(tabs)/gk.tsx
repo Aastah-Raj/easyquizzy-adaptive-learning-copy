@@ -31,6 +31,7 @@ export default function GK() {
   const [submitted, setSubmitted] = useState(false);
   const [result, setResult] = useState<{ score: number; total: number; xp_earned: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [noSchool, setNoSchool] = useState(false);   // the student has no school: the daily English quiz belongs to a school
 
   // NEW: one question at a time (Previous / Next)
   const [current, setCurrent] = useState(0);
@@ -44,6 +45,15 @@ export default function GK() {
   async function load() {
     setLoading(true);
     setLoadError('');
+    setNoSchool(false);
+    // A school is optional in the app. The daily English quiz is the school's own set, so without a school there is nothing to load.
+    if (user && user.school_id === null) {
+      setSet(null);
+      setQuestions([]);
+      setNoSchool(true);
+      setLoading(false);
+      return;
+    }
     try {
       const data = await gkApi.getToday();
       setSet(data.set ?? null);
@@ -59,8 +69,10 @@ export default function GK() {
     } catch (err: unknown) {
       setSet(null);
       setQuestions([]);
-      // "Please choose your school first." is handled once for the whole app (the school screen opens): no error text here
-      if (!isSchoolRequiredError(err)) {
+      // "Please choose your school first." -> the student has no school: show the school message
+      if (isSchoolRequiredError(err)) {
+        setNoSchool(true);
+      } else {
         setLoadError(err instanceof Error ? err.message : 'Could not load the quiz. Please try again.');
       }
     } finally {
@@ -68,7 +80,7 @@ export default function GK() {
     }
   }
 
-  useEffect(() => { load(); }, [user?.id]);
+  useEffect(() => { load(); }, [user?.id, user?.school_id]);
 
   // NEW: go to another question and start at the top of it
   function goTo(i: number) {
@@ -174,7 +186,20 @@ export default function GK() {
         <Text style={styles.subtitle}>{set ? new Date(set.set_date).toDateString() : 'No quiz yet'}</Text>
       </View>
 
-      {loadError ? (
+      {noSchool ? (
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.schoolBox}>
+            <Text style={styles.schoolTitle}>Join your school to use this</Text>
+            <Text style={styles.schoolText}>
+              The daily English quiz is set by your school. Add your school with its school code and the quiz will show up here.
+              Practice works without a school.
+            </Text>
+            <TouchableOpacity style={styles.schoolBtn} onPress={() => router.push('/school' as any)}>
+              <Text style={styles.schoolBtnText}>Add my school</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      ) : loadError ? (
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>{loadError}</Text>
@@ -313,6 +338,11 @@ const styles = StyleSheet.create({
   progressText: { fontSize: 12, fontWeight: '600', color: '#64748b' },
   progressBg: { height: 6, backgroundColor: '#e2e8f0', borderRadius: 3 },
   progressFill: { height: 6, backgroundColor: '#6366f1', borderRadius: 3 },
+  schoolBox: { backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#c7d2fe', borderRadius: 16, padding: 20, alignItems: 'center' },
+  schoolTitle: { fontSize: 16, fontWeight: '800', color: '#1e293b', marginBottom: 8, textAlign: 'center' },
+  schoolText: { fontSize: 13, color: '#475569', lineHeight: 20, textAlign: 'center', marginBottom: 16 },
+  schoolBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 28 },
+  schoolBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   empty: { padding: 40, alignItems: 'center' },
   emptyText: { color: '#94a3b8', textAlign: 'center' },
   errorBox: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 12, padding: 14, alignItems: 'center' },
