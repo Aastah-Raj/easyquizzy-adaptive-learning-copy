@@ -57,15 +57,18 @@ def _check_exams(values: List[str]) -> List[str]:
         raise HTTPException(status_code=400, detail=f"Pick at most {MAX_EXAMS} exams")
     return cleaned
 
-def _school_id_from_code(cur, code, user_id):
-    """The school's id for a join code. Too many wrong codes from one student are blocked for a while."""
+def _school_from_code_for_user(cur, code, user_id):
+    """The ACTIVE school {"id", "name"} for a join code. Too many wrong codes from one student are blocked for a while."""
     key = f"code-user:{user_id}"
     school_code_user_limiter.check(key)
     try:
-        return school_from_code(cur, code)["id"]
+        return school_from_code(cur, code)
     except HTTPException:
         school_code_user_limiter.fail(key)
         raise
+
+def _school_id_from_code(cur, code, user_id):
+    return _school_from_code_for_user(cur, code, user_id)["id"]
 
 # ─── Get Profile ──────────────────────────────────────────
 @router.get("/")
@@ -89,6 +92,7 @@ def get_profile(user=Depends(get_current_user), db=Depends(get_db)):
     }
 
 # ─── Onboard ──────────────────────────────────────────────
+# (The app does not show an onboarding step any more; the route stays so an old app version still works.)
 @router.patch("/onboard")
 def onboard(body: OnboardRequest, user=Depends(get_current_user), db=Depends(get_db)):
     ui_mode = _check_ui_mode(body.ui_mode)
@@ -107,7 +111,7 @@ def onboard(body: OnboardRequest, user=Depends(get_current_user), db=Depends(get
         WHERE id = %s
     """, (exams, ui_mode, user["sub"]))
     if school_id:
-        # only while no school is set: a school can not be changed afterwards
+        # onboarding only ever FILLS an empty school; changing a school is done with PATCH /profile/school
         cur.execute("UPDATE public.profiles SET school_id = %s WHERE id = %s AND school_id IS NULL", (school_id, user["sub"]))
     cur.execute("SELECT school_id FROM public.profiles WHERE id = %s", (user["sub"],))
     saved = cur.fetchone()
@@ -130,30 +134,33 @@ def update_profile(body: UpdateProfileRequest, user=Depends(get_current_user), d
     cur.close()
     return {"success": True}
 
-# ─── Choose school (once) ─────────────────────────────────
-# For students who signed up without a school (for example with Google) or existed before schools.
-# The student types the JOIN CODE his school gave him (check it first with POST /auth/check-school-code).
-# A school can NOT be changed after it was chosen.
+# ─── Choose or CHANGE the school ──────────────────────────
+# A school is optional. A student adds it (or moves to another school) by typing the JOIN CODE his school gave him
+# (check it first with POST /auth/check-school-code). The code is always needed, also to change: that is what stops
+# somebody from joining a school he does not belong to. Wrong codes are counted per student (10 per 15 minutes).
+# Answers {"success", "school_id", "school_name", "changed"}; "changed" is false when it already was this school.
+# NOTE: the Daily GK / exams / leaderboard of the NEW school are shown from now on; results of the old school stay
+# in the database but belong to the old school.
 @router.patch("/school")
 def set_school(body: SchoolRequest, user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
     try:
         cur.execute("SELECT school_id FROM public.profiles WHERE id = %s", (user["sub"],))
         row = cur.fetchone()
-        if row and row[0] is not None:       # already set: no need to look at the code
-            raise HTTPException(status_code=409, detail="Your school is already set and cannot be changed.")
-        school_id = _school_id_from_code(cur, body.school_code, user["sub"])
-        cur.execute("UPDATE public.profiles SET school_id = %s WHERE id = %s AND school_id IS NULL", (school_id, user["sub"]))
-        if cur.rowcount == 0:
-            db.rollback()
-            raise HTTPException(status_code=409, detail="Your school is already set and cannot be changed.")
+        if not row:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        current = str(row[0]) if row[0] is not None else None
+        school = _school_from_code_for_user(cur, body.school_code, user["sub"])   # 400 wrong code, 429 too many wrong codes
+        changed = school["id"] != current
+        if changed:
+            cur.execute("UPDATE public.profiles SET school_id = %s WHERE id = %s", (school["id"], user["sub"]))
         db.commit()
     except Exception:
         db.rollback()
         raise
     finally:
         cur.close()
-    return {"success": True, "school_id": school_id}
+    return {"success": True, "school_id": school["id"], "school_name": school["name"], "changed": changed}
 
 # ─── Get Badges ───────────────────────────────────────────
 # First gives any badge the user has earned but not received yet (this also covers tests
