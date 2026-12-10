@@ -130,21 +130,16 @@ export default function AuthScreen() {
     if (n.length === 8) void checkSchool(n);
   };
 
-  // Saves the login and opens the right screen. onboarded and school_id come from the server.
+  // Saves the login and opens Home.
   // A token is saved ONLY if the answer really has one (saveSession), never for { verification_required: true }.
+  // CHANGED: a school is optional and the onboarding step (exams, look) is gone, so EVERYBODY goes straight to Home.
+  // (Before, a student without a school was sent to /school, and a not-onboarded one to /onboarding.)
   const finishLogin = async (data: any) => {
     if (isVerificationRequired(data) || !(await saveSession(data))) {
       throw new Error("Sign-in did not finish. Please try again.");
     }
     await patchUser({}); // the whole app sees the new user at once
-    const u = data.user;
-    if (u?.school_id === null) {
-      router.replace("/school" as any);      // no school yet: the school code screen comes before everything else
-    } else if (!u?.onboarded) {
-      router.replace("/onboarding" as any);
-    } else {
-      router.replace("/(tabs)" as any);
-    }
+    router.replace("/(tabs)" as any);
   };
 
   // signup / signin answer { verification_required: true } until the email is verified
@@ -335,7 +330,7 @@ export default function AuthScreen() {
         return;
       }
       const data = await authApi.googleSignIn(idToken);
-      await finishLogin(data); // a new Google student has no school yet: finishLogin opens the school code screen
+      await finishLogin(data); // a new Google student has no school: that is fine, finishLogin opens Home
     } catch (err: unknown) {
       if (isErrorWithCode(err)) {
         if (err.code === statusCodes.SIGN_IN_CANCELLED || err.code === statusCodes.IN_PROGRESS) return;

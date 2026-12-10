@@ -14,6 +14,12 @@ so a student can not ask for another school's questions.
 
 HOW A STUDENT JOINS A SCHOOL: with the school's JOIN CODE (8 letters/digits, shown as ABCD-EFGH). The school
 (teacher) gives it to its students. There is no public list of schools. See add_school.py (--list, --new-code).
+
+NEW - a school is OPTIONAL. A student WITHOUT a school plays the Daily English quiz of the PUBLIC SCHOOL:
+    PUBLIC_SCHOOL_NAME   (environment variable) the name of that school, for example  Delhi Public School
+If it is not set (or no active school has that name) and there is exactly ONE active school, that school is used.
+If there are several schools and PUBLIC_SCHOOL_NAME is not set, a student without a school gets
+"Please choose your school first." (the app then shows the "add your school" card) and a warning goes to the log.
 """
 import logging
 import os
@@ -108,6 +114,59 @@ def load_school(db, user_id: str) -> dict:
         raise HTTPException(status_code=400, detail="Please choose your school first.")
     if not row[3]:
         raise HTTPException(status_code=403, detail="Your school is not active. Please contact your school.")
+    try:
+        api_key = decrypt_key(row[2])
+    except (InvalidToken, RuntimeError, ValueError) as e:
+        log.error("Could not read the key of school %s: %s", row[0], type(e).__name__)
+        raise HTTPException(status_code=500, detail="School setup problem. Please contact support.")
+    return {"id": str(row[0]), "name": row[1], "api_key": api_key}
+
+
+# ─── The PUBLIC school: whose Daily English quiz a student WITHOUT a school plays ───
+def _public_school_row(cur):
+    """(id, name, api_key_enc) of the public school, or None. See the top of this file for how it is chosen."""
+    name = (os.getenv("PUBLIC_SCHOOL_NAME") or "").strip()
+    if name:
+        cur.execute(
+            "SELECT id, name, api_key_enc FROM public.schools WHERE lower(name) = lower(%s) AND is_active",
+            (name,),
+        )
+        row = cur.fetchone()
+        if row:
+            return row
+        log.warning("PUBLIC_SCHOOL_NAME is %r but no ACTIVE school has that name.", name)
+    cur.execute("SELECT id, name, api_key_enc FROM public.schools WHERE is_active ORDER BY name LIMIT 2")
+    rows = cur.fetchall()
+    if len(rows) == 1:
+        return rows[0]
+    if len(rows) > 1:
+        log.warning("Several schools exist and PUBLIC_SCHOOL_NAME is not set (or wrong): students without a school "
+                    "get no quiz. Set PUBLIC_SCHOOL_NAME to the name of one school.")
+    return None
+
+
+def public_school_id(cur):
+    """The id (text) of the public school, or None. Used to check that a student without a school plays ITS set."""
+    row = _public_school_row(cur)
+    return str(row[0]) if row else None
+
+
+def load_public_school(db) -> dict:
+    """
+    Like load_school(), but for a student WITHOUT a school: {"id", "name", "api_key"} of the public school.
+    Ends the read transaction and releases the connection, exactly like load_school().
+    If there is no public school the answer is the same 400 as before ("Please choose your school first.").
+    """
+    cur = db.cursor()
+    try:
+        row = _public_school_row(cur)
+    finally:
+        cur.close()
+    db.commit()
+    db.release()
+
+    if not row or row[2] is None:
+        raise HTTPException(status_code=400, detail="Please choose your school first.")
     try:
         api_key = decrypt_key(row[2])
     except (InvalidToken, RuntimeError, ValueError) as e:

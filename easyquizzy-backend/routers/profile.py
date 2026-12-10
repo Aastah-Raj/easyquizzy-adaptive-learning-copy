@@ -1,10 +1,13 @@
 from fastapi import APIRouter, HTTPException, Depends, Header
 from pydantic import BaseModel
 from typing import List, Optional
+import psycopg2
 from database import get_db
-from routers.auth import verify_token, school_code_user_limiter
+from routers.auth import verify_token, school_code_user_limiter, _FailureLimiter, norm_email
 from badges import safe_check_and_award_badges
 from school_service import school_from_code
+from otp_service import issue_otp, verify_otp
+import phone_otp
 import logging
 
 logger = logging.getLogger(__name__)
@@ -15,6 +18,10 @@ UI_MODES = ("standard", "gamified")
 MAX_NAME_CHARS = 60
 MAX_EXAMS = 12
 MAX_EXAM_CHARS = 60
+
+# NEW: changing the email. A code is mailed to the NEW address; both steps are counted per student.
+email_send_limiter = _FailureLimiter(max_fails=10, window_seconds=60 * 60)      # codes asked for, per student per hour
+email_verify_limiter = _FailureLimiter(max_fails=10, window_seconds=15 * 60)    # wrong codes, per student
 
 def get_current_user(authorization: str = Header(...)):
     token = authorization.replace("Bearer ", "")
@@ -31,6 +38,16 @@ class SchoolRequest(BaseModel):
 class UpdateProfileRequest(BaseModel):
     display_name: Optional[str] = None
     ui_mode: Optional[str] = None
+
+class PhoneRequest(BaseModel):
+    phone: str
+
+class EmailCodeRequest(BaseModel):
+    email: str
+
+class EmailConfirmRequest(BaseModel):
+    email: str
+    otp: str
 
 # CHANGED: what a client sends is checked now. Before, a name could be megabytes long (and is shown to
 # everybody on the leaderboard), and ui_mode / target_exams could be any text.
@@ -75,7 +92,7 @@ def _school_id_from_code(cur, code, user_id):
 def get_profile(user=Depends(get_current_user), db=Depends(get_db)):
     cur = db.cursor()
     cur.execute("""
-        SELECT display_name, ui_mode, target_exams, onboarded, avatar_url, school_id
+        SELECT display_name, ui_mode, target_exams, onboarded, avatar_url, school_id, phone, phone_verified
         FROM public.profiles WHERE id = %s
     """, (user["sub"],))
     row = cur.fetchone()
@@ -88,7 +105,9 @@ def get_profile(user=Depends(get_current_user), db=Depends(get_db)):
         "target_exams": row[2] or [],
         "onboarded": row[3],
         "avatar_url": row[4],
-        "school_id": str(row[5]) if row[5] else None
+        "school_id": str(row[5]) if row[5] else None,
+        "phone": row[6],
+        "phone_verified": bool(row[7]),
     }
 
 # ─── Onboard ──────────────────────────────────────────────
@@ -161,6 +180,89 @@ def set_school(body: SchoolRequest, user=Depends(get_current_user), db=Depends(g
     finally:
         cur.close()
     return {"success": True, "school_id": school["id"], "school_name": school["name"], "changed": changed}
+
+# ─── NEW: add or CHANGE the phone number ──────────────────
+# Two steps, the same ones signup uses: POST /auth/phone/send-otp (an SMS code is sent) and POST /auth/phone/verify-otp
+# (the code is checked; the phone counts as verified for 15 minutes). Then this call saves it. The server does not
+# trust the app's word: the phone must really have passed the SMS check a moment ago. A phone is never unique.
+@router.patch("/phone")
+def set_phone(body: PhoneRequest, user=Depends(get_current_user), db=Depends(get_db)):
+    phone = phone_otp.normalize_phone(body.phone)
+    if len(phone.lstrip("+")) < 11:
+        raise HTTPException(status_code=400, detail="Enter a valid mobile number.")
+    if not phone_otp.is_recently_verified(db, phone):
+        raise HTTPException(status_code=400, detail="Please verify this phone number with the SMS code first.")
+    cur = db.cursor()
+    try:
+        cur.execute("UPDATE public.profiles SET phone = %s, phone_verified = true WHERE id = %s", (phone, user["sub"]))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        cur.close()
+    return {"success": True, "phone": phone, "phone_verified": True}
+
+# ─── NEW: CHANGE the email ────────────────────────────────
+# Step 1  POST /profile/email/send-code {"email": new}   a 6-digit code is mailed to the NEW address
+# Step 2  POST /profile/email/confirm   {"email": new, "otp": "123456"}   the email is changed
+# The new address must not belong to another account. An account made with Google (no password) can not change its
+# email here: Google signs in by email, so the account would be lost. The code is the same kind of code the signup
+# screen uses ("verify"), valid 10 minutes, 5 wrong tries, one new code per minute.
+@router.post("/email/send-code")
+def email_send_code(body: EmailCodeRequest, user=Depends(get_current_user), db=Depends(get_db)):
+    key = f"email-send:{user['sub']}"
+    email_send_limiter.check(key)
+    new_email = norm_email(body.email)
+    cur = db.cursor()
+    try:
+        cur.execute("SELECT email, password_hash FROM app_auth.users WHERE id = %s", (user["sub"],))
+        me = cur.fetchone()
+        if not me:
+            raise HTTPException(status_code=404, detail="Account not found")
+        if not me[1]:
+            raise HTTPException(status_code=400, detail="The email of an account made with Google can not be changed here.")
+        if (me[0] or "").lower() == new_email:
+            raise HTTPException(status_code=400, detail="That is already your email.")
+        cur.execute("SELECT 1 FROM app_auth.users WHERE lower(email) = %s", (new_email,))
+        if cur.fetchone():
+            raise HTTPException(status_code=400, detail="This email is already used by another account.")
+    finally:
+        cur.close()
+    if not issue_otp(db, new_email, "verify"):
+        raise HTTPException(status_code=429, detail="A code was sent a moment ago. Check your inbox (and spam), or wait a minute and try again.")
+    email_send_limiter.fail(key)
+    return {"message": "A 6-digit code has been sent to the new email."}
+
+@router.post("/email/confirm")
+def email_confirm(body: EmailConfirmRequest, user=Depends(get_current_user), db=Depends(get_db)):
+    key = f"email-verify:{user['sub']}"
+    email_verify_limiter.check(key)
+    new_email = norm_email(body.email)
+    try:
+        verify_otp(db, new_email, "verify", body.otp)      # marks the code used, does NOT commit
+    except HTTPException:
+        email_verify_limiter.fail(key)
+        raise
+    cur = db.cursor()
+    try:
+        cur.execute("UPDATE app_auth.users SET email = %s WHERE id = %s AND password_hash IS NOT NULL", (new_email, user["sub"]))
+        if cur.rowcount == 0:
+            db.rollback()
+            raise HTTPException(status_code=400, detail="The email of this account can not be changed here.")
+        db.commit()
+    except psycopg2.errors.UniqueViolation:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="This email is already used by another account.")
+    except HTTPException:
+        raise
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        cur.close()
+    email_verify_limiter.reset(key)
+    return {"success": True, "email": new_email}
 
 # ─── Get Badges ───────────────────────────────────────────
 # First gives any badge the user has earned but not received yet (this also covers tests

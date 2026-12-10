@@ -6,7 +6,7 @@ from routers.auth import verify_token
 from admin_api_client import fetch_questions, normalize_question, is_usable
 from progress import award_xp
 from timeutil import today_ist
-from school_service import load_school, admin_failure
+from school_service import load_school, load_public_school, public_school_id, admin_failure
 import uuid
 import json
 import random
@@ -42,6 +42,19 @@ class GKAnswerItem(BaseModel):
 class GKSubmitRequest(BaseModel):
     set_id: str
     answers: List[GKAnswerItem]
+
+
+# ─── NEW: which school's quiz does this student play? ─────
+# A school is optional. A student WITH a school plays his school's set. A student WITHOUT a school plays the set
+# of the PUBLIC school (see school_service.py: PUBLIC_SCHOOL_NAME), so he gets exactly the same questions.
+# A school that is switched off (403) is NOT replaced by the public school.
+def _school_for_student(db, user_id: str) -> dict:
+    try:
+        return load_school(db, user_id)
+    except HTTPException as e:
+        if e.status_code == 400 and "choose your school" in str(e.detail).lower():
+            return load_public_school(db)     # 400 again (same text) if there is no public school
+        raise
 
 
 # ─── Helper: turn whatever the DB driver returned into a clean list of str ──
@@ -186,7 +199,7 @@ def _collect_questions_for_today(school):
 # fetch get the same questions, and the re-check under the lock makes sure only one set is saved.
 @router.get("/today")
 def get_today_gk(user=Depends(get_current_user), db=Depends(get_db)):
-    school = load_school(db, user["sub"])      # the student's own school (400 if none chosen yet)
+    school = _school_for_student(db, user["sub"])   # the student's school, or the public school when he has none
     cur = db.cursor()
     today = today_ist()
 
@@ -331,10 +344,13 @@ def submit_gk(body: GKSubmitRequest, user=Depends(get_current_user), db=Depends(
         set_row = cur.fetchone()
         if not set_row:
             raise HTTPException(status_code=404, detail="Set not found")
-        # only the set of the student's OWN school can be played
+        # only the set of the student's OWN school can be played; a student WITHOUT a school plays the PUBLIC school's set
         cur.execute("SELECT school_id FROM public.profiles WHERE id = %s", (user["sub"],))
         mine = cur.fetchone()
-        if not mine or mine[0] is None or str(mine[0]) != str(set_row[2]):
+        if not mine:
+            raise HTTPException(status_code=404, detail="Set not found")
+        my_school = mine[0] if mine[0] is not None else public_school_id(cur)
+        if my_school is None or str(my_school) != str(set_row[2]):
             raise HTTPException(status_code=404, detail="Set not found")
         if set_row[0] != today_ist():
             raise HTTPException(status_code=400, detail="This quiz is closed. Play today's Daily GK.")

@@ -13,6 +13,7 @@
 //      check-school-code / me never fire it (their own 401/400 errors are normal answers).
 //   5. authApi.signout is best-effort (errors are swallowed, 5 s wait, token is removed anyway).
 //   6. examApi added (available / start use the slow timeout).
+//   7. NEW: profileApi.setPhone / sendEmailCode / confirmEmail (Profile can change the phone number and the email).
 //
 // Which server the app talks to:
 //   * every build profile in eas.json sets EXPO_PUBLIC_API_URL
@@ -337,6 +338,7 @@ export const authApi = {
 
   // Phone number verification (MSG91 SMS OTP) - a signup step, separate from the email code above.
   // The phone itself is never unique (only the email is); this just proves the student can receive texts there.
+  // Profile uses the same two calls when a student adds / changes his phone (then profileApi.setPhone saves it).
   sendPhoneOtp: (phone: string) =>
     authFetch("/auth/phone/send-otp", { method: "POST", body: JSON.stringify({ phone }) }),
 
@@ -406,6 +408,7 @@ export const authApi = {
 
 // ─── Profile APIs ─────────────────────────────────────────
 export const profileApi = {
+  // -> { display_name, ui_mode, target_exams, onboarded, avatar_url, school_id, phone, phone_verified }
   get: () => apiFetch("/profile/"),
 
   // school_code (optional): only used if the student has no school yet; ignored otherwise.
@@ -415,8 +418,8 @@ export const profileApi = {
       body: JSON.stringify({ target_exams, ui_mode, ...(school_code ? { school_code } : {}) }),
     }),
 
-  // For a student WITHOUT a school: -> { success, school_id }.
-  // 400 = wrong code, 409 = the school is already set (it can not be changed), 429 = too many wrong codes.
+  // Adds or CHANGES the school (the join code is always needed): -> { success, school_id, school_name, changed }.
+  // 400 = wrong code, 429 = too many wrong codes.
   setSchool: (school_code: string) =>
     apiFetch("/profile/school", {
       method: "PATCH",
@@ -427,6 +430,28 @@ export const profileApi = {
     apiFetch("/profile/", {
       method: "PATCH",
       body: JSON.stringify({ display_name, ui_mode }),
+    }),
+
+  // Saves a phone number that has JUST passed the SMS check (authApi.sendPhoneOtp, then authApi.verifyPhoneOtp).
+  // -> { success, phone, phone_verified }
+  setPhone: (phone: string) =>
+    apiFetch("/profile/phone", {
+      method: "PATCH",
+      body: JSON.stringify({ phone }),
+    }),
+
+  // Changing the email: 1) sendEmailCode mails a 6-digit code to the NEW address, 2) confirmEmail changes it.
+  // confirmEmail -> { success, email }. 400 = email already used / wrong code / Google account, 429 = too many tries.
+  sendEmailCode: (email: string) =>
+    apiFetch("/profile/email/send-code", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+
+  confirmEmail: (email: string, otp: string) =>
+    apiFetch("/profile/email/confirm", {
+      method: "POST",
+      body: JSON.stringify({ email, otp }),
     }),
 
   getBadges: () => apiFetch("/profile/badges"),
@@ -524,7 +549,7 @@ export const examApi = {
 
 // ─── GK APIs ─────────────────────────────────────────────
 export const gkApi = {
-  // Fetches today's questions (the student's school set) from the Admin Console
+  // Fetches today's questions (the student's school set, or the public school's set when he has no school)
   getToday: () => apiFetch("/gk/today", {}, SLOW_TIMEOUT_MS),
 
   submit: (set_id: string, answers: { question_id: string; selected_index: number }[]) =>
