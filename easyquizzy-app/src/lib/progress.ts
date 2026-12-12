@@ -6,6 +6,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type Tally = { right: number; shown: number };
 
+// One answered question of a finished practice, kept so the student can open the report later and
+// see the question, their answer, the correct one and the explanation again (English + Hindi).
+export type ReviewItem = {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  selectedIndex: number | null;
+  en: string;
+  hi: string;
+};
+
 export type PracticeRecord = {
   id: string;
   at: number;                          // when it was finished (ms since 1970)
@@ -18,6 +29,7 @@ export type PracticeRecord = {
   byLevel: Record<string, Tally>;      // language level of the questions (PRE_A1, A1 ...)
   bySubject: Record<string, Tally>;    // subject code of the questions
   byTopic?: Record<string, Tally>;     // topic of the questions (Grammar, Spelling ...): only practices made after the topics were added have it
+  review?: ReviewItem[];               // question-by-question detail: only practices made after this was added have it
 };
 
 const KEY_PREFIX = 'eq_practice_history_v1:';

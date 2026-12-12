@@ -5,7 +5,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SpeakerButton } from '../components/speaker-button';
 import { useAuth } from '../hooks/useAuth';
-import { PracticeRecord, savePractice, Tally } from '../lib/progress';
+import { PracticeRecord, ReviewItem, savePractice, Tally } from '../lib/progress';
 import { getQuestions, loadPack, PackQuestion, pickQuestions } from '../lib/question-bank';
 
 // Practice with the questions that are built into the app (questions-data.ts, decrypted on the phone).
@@ -159,6 +159,18 @@ function PracticeRun() {
         }
       });
       if (shown > 0) {
+        // only answered questions go in the report (a skipped one has no "your answer" to show)
+        const review: ReviewItem[] = items
+          .map((it, i) => ({ it, i }))
+          .filter(({ i }) => picked[i] !== undefined)
+          .map(({ it, i }) => ({
+            question: it.q.s,
+            options: it.opts.map((o) => o.text),
+            correctIndex: it.opts.findIndex((o) => o.isCorrect),
+            selectedIndex: picked[i],
+            en: it.q.en,
+            hi: it.q.hi,
+          }));
         const rec: PracticeRecord = {
           id: String(Date.now()),
           at: Date.now(),
@@ -171,6 +183,7 @@ function PracticeRun() {
           byLevel,
           bySubject,
           byTopic: Object.keys(byTopic).length > 0 ? byTopic : undefined,
+          review,
         };
         void savePractice(String(user?.id ?? 'guest'), rec);
       }
@@ -372,8 +385,13 @@ function PracticeRun() {
                 <SpeakerButton text={cur.q.en} />
               </View>
               <View style={styles.expDivider} />
-              <Text style={styles.expLabel}>व्याख्या (हिंदी)</Text>
-              <Text style={styles.expText}>{cur.q.hi}</Text>
+              <View style={styles.qRow}>
+                <View style={styles.qTextFlex}>
+                  <Text style={styles.expLabel}>व्याख्या (हिंदी)</Text>
+                  <Text style={styles.expText}>{cur.q.hi}</Text>
+                </View>
+                <SpeakerButton text={cur.q.hi} />
+              </View>
             </View>
             ) : null}
           </>

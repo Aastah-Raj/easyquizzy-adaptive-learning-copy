@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, Trophy, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Modal, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SpeakerButton } from '../../../components/speaker-button';
 import { POINTS_NAME } from '../../../lib/labels';
 
 interface Review {
@@ -139,7 +140,10 @@ export default function ExamResults() {
                 <View style={styles.wrongBadge}><X size={12} color="#ef4444" /><Text style={styles.wrongText}>Incorrect</Text></View>
               )}
             </View>
-            <Text style={styles.reviewQuestion}>{r.question}</Text>
+            <View style={styles.qRow}>
+              <Text style={[styles.reviewQuestion, styles.qTextFlex]}>{r.question}</Text>
+              <SpeakerButton text={r.question} />
+            </View>
             {r.options.map((opt, oi) => {
               const isCorrect = oi === r.correct_index;
               const isPicked = oi === r.selected_index;
@@ -150,8 +154,9 @@ export default function ExamResults() {
               );
             })}
             {r.explanation && (
-              <View style={styles.explanation}>
-                <Text style={styles.explanationText}>💡 {r.explanation}</Text>
+              <View style={[styles.explanation, styles.qRow]}>
+                <Text style={[styles.explanationText, styles.qTextFlex]}>💡 {r.explanation}</Text>
+                <SpeakerButton text={r.explanation} />
               </View>
             )}
           </View>
@@ -207,6 +212,8 @@ const styles = StyleSheet.create({
   wrongBadge: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   wrongText: { fontSize: 12, color: '#ef4444', fontWeight: '600' },
   reviewQuestion: { fontSize: 14, fontWeight: '600', color: '#1e293b', marginBottom: 10, lineHeight: 20 },
+  qRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  qTextFlex: { flex: 1, marginBottom: 0 },
   reviewOption: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, padding: 10, marginBottom: 6 },
   reviewOptionCorrect: { borderColor: '#10b981', backgroundColor: '#d1fae5' },
   reviewOptionWrong: { borderColor: '#ef4444', backgroundColor: '#fee2e2' },
