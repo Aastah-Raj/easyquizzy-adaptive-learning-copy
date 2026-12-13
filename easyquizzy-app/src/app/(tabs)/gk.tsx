@@ -46,14 +46,11 @@ export default function GK() {
     setLoading(true);
     setLoadError('');
     setNoSchool(false);
-    // A school is optional in the app. The daily English quiz is the school's own set, so without a school there is nothing to load.
-    if (user && user.school_id === null) {
-      setSet(null);
-      setQuestions([]);
-      setNoSchool(true);
-      setLoading(false);
-      return;
-    }
+    // A fresh start: nothing of the previous quiz (another school, another day) may stay on the screen
+    setAnswers({});
+    setSubmitted(false);
+    setResult(null);
+    setCurrent(0);
     try {
       const data = await gkApi.getToday();
       setSet(data.set ?? null);
@@ -191,8 +188,8 @@ export default function GK() {
           <View style={styles.schoolBox}>
             <Text style={styles.schoolTitle}>Join your school to use this</Text>
             <Text style={styles.schoolText}>
-              The daily English quiz is set by your school. Add your school with its school code and the quiz will show up here.
-              Practice works without a school.
+              The English quiz is not available without a school right now. Add your school with its school code and the quiz
+              will show up here. Practice works without a school.
             </Text>
             <TouchableOpacity style={styles.schoolBtn} onPress={() => router.push('/school' as any)}>
               <Text style={styles.schoolBtnText}>Add my school</Text>
@@ -216,6 +213,14 @@ export default function GK() {
         </ScrollView>
       ) : (
         <>
+          {user?.school_id === null ? (
+            <View style={styles.noteBanner}>
+              <Text style={styles.noteBannerText}>
+                This is the general English quiz. Add your school in Profile to get your own school's quiz.
+              </Text>
+            </View>
+          ) : null}
+
           {/* Progress */}
           <View style={styles.progressWrap}>
             <View style={styles.progressTop}>
@@ -343,6 +348,8 @@ const styles = StyleSheet.create({
   schoolText: { fontSize: 13, color: '#475569', lineHeight: 20, textAlign: 'center', marginBottom: 16 },
   schoolBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 28 },
   schoolBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  noteBanner: { marginHorizontal: 20, marginBottom: 8, backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, width: '100%', maxWidth: 600, alignSelf: 'center' },
+  noteBannerText: { fontSize: 12, color: '#92400e', lineHeight: 17 },
   empty: { padding: 40, alignItems: 'center' },
   emptyText: { color: '#94a3b8', textAlign: 'center' },
   errorBox: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 12, padding: 14, alignItems: 'center' },
