@@ -94,7 +94,7 @@ export default function Profile() {
           </View>
         ) : null}
 
-        {SHOW_MY_PROGRESS ? <MyProgress records={records} /> : null}
+        {SHOW_MY_PROGRESS ? <MyProgress records={records} onOpenRecord={(recId) => router.push(`/practice/${recId}` as any)} /> : null}
 
         {/* Badges */}
         {SHOW_BADGES ? (
@@ -190,7 +190,7 @@ function BarRow({ label, right, shown, wide }: { label: string; right: number; s
   );
 }
 
-function MyProgress({ records }: { records: PracticeRecord[] }) {
+function MyProgress({ records, onOpenRecord }: { records: PracticeRecord[]; onOpenRecord: (id: string) => void }) {
   const [showAll, setShowAll] = useState(false);
   const [showAllTopics, setShowAllTopics] = useState(false);
 
@@ -285,10 +285,17 @@ function MyProgress({ records }: { records: PracticeRecord[] }) {
         ) : null}
 
         <Text style={styles.progLabel}>Recent practices</Text>
+        <Text style={styles.progHint}>Tap one to see its questions, your answers and the explanations again</Text>
         {listed.map((r) => {
           const p = pctOf(r.score, r.total);
+          const reviewable = !!r.review?.length;
           return (
-            <View key={r.id} style={styles.recentRow}>
+            <TouchableOpacity
+              key={r.id}
+              style={styles.recentRow}
+              disabled={!reviewable}
+              onPress={() => onOpenRecord(r.id)}
+            >
               <View style={{ flex: 1 }}>
                 <Text style={styles.recentTitle}>{modeName(r.mode)} · {r.levelLabel}</Text>
                 <Text style={styles.recentSub}>
@@ -298,7 +305,7 @@ function MyProgress({ records }: { records: PracticeRecord[] }) {
               <View style={[styles.recentPill, { backgroundColor: colorFor(p) }]}>
                 <Text style={styles.recentPillText}>{r.score}/{r.total}</Text>
               </View>
-            </View>
+            </TouchableOpacity>
           );
         })}
         {records.length > 5 ? (
