@@ -1,9 +1,11 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { ChevronRight, ClipboardList, Crown, Flame, History, LogOut, Trophy, Zap } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronRight, ClipboardList, Crown, Flame, History, LogOut, Settings as SettingsIcon, Trophy, Zap } from 'lucide-react-native';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { EmailCard, PhoneCard, SchoolCard } from '../../components/account-cards';
 import { patchUser, useAuth } from '../../hooks/useAuth';
-import { authApi, profileApi, statsApi } from '../../lib/api';
+import { useStats } from '../../hooks/useStats';
+import { profileApi } from '../../lib/api';
 import { POINTS_NAME } from '../../lib/labels';
 import { loadPractice, PracticeRecord, Tally } from '../../lib/progress';
 
@@ -12,15 +14,18 @@ import { loadPractice, PracticeRecord, Tally } from '../../lib/progress';
 const SHOW_BADGES = false;     // the "Badges" box
 const SHOW_MY_EXAMS = false;   // "My exams" (finished tests history)
 const SHOW_MY_PROGRESS = true; // "My Progress": scores and trends of the practices, saved on this phone
+const SHOW_STATS_IN_PROFILE = false;     // Coins / Streak / Level: they are shown on Home only (one place)
+const SHOW_ACCOUNT_CARDS = false;        // school / email / phone cards: they are in Settings now
+const SHOW_NAME_EDIT_IN_PROFILE = false; // the "Display name" box: it is in Settings now
+const SHOW_EMAIL_IN_HEADER = false;      // the email under the heading (the heading is the NAME now)
 
 export default function Profile() {
   const router = useRouter();
   const { user, signOut } = useAuth();
-  const [stats, setStats] = useState<any>(null);
+  const { stats, refresh } = useStats();   // Coins / streak / level: loaded once, shared with Home
   const [badges, setBadges] = useState<any[]>([]);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [phone, setPhone] = useState<string | null>(null);        // the saved phone number (+91...), null = none yet
   const [records, setRecords] = useState<PracticeRecord[]>([]);   // finished practices of this student (saved on the phone)
 
   // read the history every time the Profile tab is opened, so a practice that was just finished shows up
@@ -35,21 +40,16 @@ export default function Profile() {
   );
 
   useEffect(() => {
-    statsApi.get().then(setStats).catch(() => {});
+    if (SHOW_STATS_IN_PROFILE) void refresh();
     if (SHOW_BADGES) profileApi.getBadges().then(setBadges).catch(() => {});
     if (user) setName(user.display_name ?? '');
   }, [user]);
-
-  // the phone number lives in the profile on the server
-  useEffect(() => {
-    if (!user?.id) return;
-    profileApi.get().then((p: any) => setPhone(p?.phone ?? null)).catch(() => {});
-  }, [user?.id]);
 
   async function save() {
     setBusy(true);
     try {
       await profileApi.update(name);
+      await patchUser({ display_name: name.trim().replace(/\s+/g, ' ') });   // the heading changes at once
       Alert.alert('Saved!', 'Profile updated.');
     } catch (err: any) {
       Alert.alert('Error', err.message);
@@ -66,22 +66,33 @@ export default function Profile() {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.title}>Profile</Text>
-        <Text style={styles.email}>{user?.email ?? ''}</Text>
-
-        <View style={styles.statsRow}>
-          <StatCard icon={<Zap size={20} color="#6366f1" />} label={POINTS_NAME} value={stats?.xp ?? 0} />
-          <StatCard icon={<Flame size={20} color="#f97316" />} label="Streak" value={stats?.current_streak ?? 0} />
-          <StatCard icon={<Trophy size={20} color="#eab308" />} label="Level" value={stats?.level ?? 1} />
+        {/* The heading is the student's NAME; the gear opens Settings (school, email, phone, display options) */}
+        <View style={styles.headRow}>
+          <Text style={styles.title} numberOfLines={1}>{user?.display_name?.trim() || 'Profile'}</Text>
+          <TouchableOpacity onPress={() => router.push('/settings' as any)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Settings">
+            <SettingsIcon size={24} color="#64748b" />
+          </TouchableOpacity>
         </View>
+        {SHOW_EMAIL_IN_HEADER ? <Text style={styles.email}>{user?.email ?? ''}</Text> : null}
 
-        {/* ---- Account: the student's identity and how to reach them ---- */}
-        <SectionHeader title="Account" />
-        {/* The student's school (optional): shown here, and it can be added or changed with the school code */}
-        <SchoolCard schoolName={user?.school_name ?? null} hasSchool={!!user?.school_id} />
-        {/* Email and phone number: both can be changed (a code is sent to the new email / phone first) */}
-        <EmailCard email={user?.email ?? ''} />
-        <PhoneCard phone={phone} onSaved={setPhone} />
+        {/* School, email and phone are in Settings now (switch above brings them back here) */}
+        {SHOW_ACCOUNT_CARDS ? (
+          <>
+            <SchoolCard schoolName={user?.school_name ?? null} hasSchool={!!user?.school_id} />
+            <EmailCard email={user?.email ?? ''} />
+            <PhoneCard />
+          </>
+        ) : null}
+
+        {SHOW_STATS_IN_PROFILE ? (
+          <View style={styles.statsRow}>
+            <StatCard icon={<Zap size={20} color="#6366f1" />} label={POINTS_NAME} value={stats?.xp ?? 0} />
+            <StatCard icon={<Flame size={20} color="#f97316" />} label="Streak" value={stats?.current_streak ?? 0} />
+            <StatCard icon={<Trophy size={20} color="#eab308" />} label="Level" value={stats?.level ?? 1} />
+          </View>
+        ) : null}
+
+        {SHOW_NAME_EDIT_IN_PROFILE ? (
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Display name</Text>
           <TextInput
@@ -94,6 +105,7 @@ export default function Profile() {
             <Text style={styles.saveBtnText}>{busy ? 'Saving...' : 'Save changes'}</Text>
           </TouchableOpacity>
         </View>
+        ) : null}
 
         {/* ---- Activity: everything the student has taken, and how they're doing ---- */}
         <SectionHeader title="Activity" />
@@ -334,353 +346,6 @@ function MyProgress({ records, onOpenRecord }: { records: PracticeRecord[]; onOp
   );
 }
 
-// ---- School: shows the school, and adds / changes it with the school's join code ----
-const normalizeCode = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '');
-const formatCode = (n: string) => (n.length > 4 ? `${n.slice(0, 4)}-${n.slice(4)}` : n);
-
-function SchoolCard({ schoolName, hasSchool }: { schoolName: string | null; hasSchool: boolean }) {
-  const [editing, setEditing] = useState(false);
-  const [code, setCode] = useState('');                 // normalized: 8 letters/digits
-  const [newName, setNewName] = useState('');           // the school this code belongs to (after the check)
-  const [checking, setChecking] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const latest = useRef('');
-
-  function close() {
-    setEditing(false);
-    setCode('');
-    setNewName('');
-    setError('');
-    setChecking(false);
-    latest.current = '';
-  }
-
-  async function check(c: string) {
-    setChecking(true);
-    setError('');
-    setNewName('');
-    try {
-      const res = await authApi.checkSchoolCode(c);
-      if (latest.current === c) setNewName(res.school_name);
-    } catch (err: any) {
-      // 400 = not a valid code, 429 = too many wrong codes
-      if (latest.current === c) setError(err?.message ?? 'Could not check the code');
-    } finally {
-      if (latest.current === c) setChecking(false);
-    }
-  }
-
-  function onChange(t: string) {
-    const n = normalizeCode(t).slice(0, 8);
-    latest.current = n;
-    setCode(n);
-    setNewName('');
-    setError('');
-    setChecking(false);
-    if (n.length === 8) void check(n);
-  }
-
-  async function save() {
-    setError('');
-    if (code.length !== 8) {
-      setError('The school code has 8 letters/digits, like K7M2-QX9P.');
-      return;
-    }
-    setSaving(true);
-    try {
-      let name = newName;
-      if (!name) name = (await authApi.checkSchoolCode(code)).school_name;
-      const res = await profileApi.setSchool(code);
-      await patchUser({ school_id: res.school_id, school_name: res.school_name ?? name });
-      close();
-      Alert.alert('Done', res.changed === false ? 'That is already your school.' : `Your school is now ${res.school_name ?? name}.`);
-    } catch (err: any) {
-      setError(err?.message ?? 'Something went wrong');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <View style={styles.schoolCard}>
-      <Text style={styles.schoolLabel}>Your school</Text>
-      <Text style={styles.schoolName}>{hasSchool ? (schoolName ?? 'School') : 'No school yet'}</Text>
-      {!editing ? (
-        <>
-          <Text style={styles.schoolNote}>
-            {hasSchool ? 'You can move to another school with its school code.' : 'A school is optional. Add it to get your own school\'s English quiz.'}
-          </Text>
-          <TouchableOpacity style={styles.schoolBtn} onPress={() => setEditing(true)}>
-            <Text style={styles.schoolBtnText}>{hasSchool ? 'Change school' : 'Add school'}</Text>
-          </TouchableOpacity>
-        </>
-      ) : (
-        <>
-          <Text style={styles.schoolNote}>Type the school code your school gave you.</Text>
-          <TextInput
-            style={styles.schoolCodeInput}
-            value={formatCode(code)}
-            onChangeText={onChange}
-            placeholder="K7M2-QX9P"
-            autoCapitalize="characters"
-            autoCorrect={false}
-            maxLength={9}
-          />
-          {checking ? <Text style={styles.schoolHint}>Checking the code...</Text> : null}
-          {newName ? <Text style={styles.schoolOk}>This code is for {newName}</Text> : null}
-          {error ? <Text style={styles.schoolError}>{error}</Text> : null}
-          <View style={styles.schoolRow}>
-            <TouchableOpacity style={[styles.schoolBtn, styles.schoolBtnGhost]} onPress={close} disabled={saving}>
-              <Text style={styles.schoolBtnGhostText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.schoolBtn, (saving || checking) && styles.schoolBtnOff]} onPress={save} disabled={saving || checking}>
-              <Text style={styles.schoolBtnText}>{saving ? 'Saving...' : 'Save school'}</Text>
-            </TouchableOpacity>
-          </View>
-        </>
-      )}
-    </View>
-  );
-}
-
-// ---- Email: shows the email, and changes it with a 6-digit code mailed to the NEW address ----
-function EmailCard({ email }: { email: string }) {
-  const [step, setStep] = useState<'view' | 'enter' | 'code'>('view');
-  const [newEmail, setNewEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [info, setInfo] = useState('');
-
-  function close() {
-    setStep('view');
-    setNewEmail('');
-    setCode('');
-    setError('');
-    setInfo('');
-    setBusy(false);
-  }
-
-  async function sendCode() {
-    setError('');
-    setInfo('');
-    const e = newEmail.trim();
-    if (!e) {
-      setError('Enter your new email address.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await profileApi.sendEmailCode(e);
-      setCode('');
-      setStep('code');
-      setInfo(`We sent a 6-digit code to ${e}. Check your inbox (and spam).`);
-    } catch (err: any) {
-      setError(err?.message ?? 'Something went wrong');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirm() {
-    setError('');
-    if (code.length !== 6) {
-      setError('Enter the 6-digit code from the email.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = await profileApi.confirmEmail(newEmail.trim(), code);
-      await patchUser({ email: res.email });
-      close();
-      Alert.alert('Done', `Your email is now ${res.email}. Use it the next time you sign in.`);
-    } catch (err: any) {
-      setError(err?.message ?? 'Something went wrong');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <View style={styles.schoolCard}>
-      <Text style={styles.schoolLabel}>Your email</Text>
-      <Text style={styles.schoolName}>{email || '-'}</Text>
-      {step === 'view' ? (
-        <>
-          <Text style={styles.schoolNote}>You can change it. We will send a code to the new email to check it is yours.</Text>
-          <TouchableOpacity style={styles.schoolBtn} onPress={() => setStep('enter')}>
-            <Text style={styles.schoolBtnText}>Change email</Text>
-          </TouchableOpacity>
-        </>
-      ) : (
-        <>
-          {step === 'enter' ? (
-            <>
-              <Text style={styles.schoolNote}>Type your new email address.</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={newEmail}
-                onChangeText={(t) => { setNewEmail(t); setError(''); }}
-                placeholder="new-email@example.com"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-            </>
-          ) : (
-            <>
-              {info ? <Text style={styles.schoolNote}>{info}</Text> : null}
-              <TextInput
-                style={styles.schoolCodeInput}
-                value={code}
-                onChangeText={(t) => { setCode(t.replace(/[^0-9]/g, '').slice(0, 6)); setError(''); }}
-                placeholder="------"
-                keyboardType="number-pad"
-                maxLength={6}
-              />
-            </>
-          )}
-          {error ? <Text style={styles.schoolError}>{error}</Text> : null}
-          <View style={styles.schoolRow}>
-            <TouchableOpacity style={[styles.schoolBtn, styles.schoolBtnGhost]} onPress={step === 'code' ? () => { setStep('enter'); setError(''); setInfo(''); } : close} disabled={busy}>
-              <Text style={styles.schoolBtnGhostText}>{step === 'code' ? 'Back' : 'Cancel'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.schoolBtn, busy && styles.schoolBtnOff]} onPress={step === 'enter' ? sendCode : confirm} disabled={busy}>
-              <Text style={styles.schoolBtnText}>{busy ? 'Please wait...' : step === 'enter' ? 'Send code' : 'Confirm'}</Text>
-            </TouchableOpacity>
-          </View>
-          {step === 'enter' ? null : (
-            <TouchableOpacity onPress={close} disabled={busy} style={styles.cancelLink}>
-              <Text style={styles.cancelLinkText}>Cancel</Text>
-            </TouchableOpacity>
-          )}
-        </>
-      )}
-    </View>
-  );
-}
-
-// ---- Phone: shows the number (or "Add phone"), and changes it with an SMS code ----
-// The number is saved with a leading +91 (India). It is the same SMS check the signup screen uses.
-function showPhone(p: string): string {
-  const d = p.replace(/\D/g, '');
-  return d.length === 12 && d.startsWith('91') ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : p;
-}
-
-function PhoneCard({ phone, onSaved }: { phone: string | null; onSaved: (p: string) => void }) {
-  const [step, setStep] = useState<'view' | 'enter' | 'code'>('view');
-  const [digits, setDigits] = useState('');              // the 10 digits the student typed
-  const [otp, setOtp] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  function close() {
-    setStep('view');
-    setDigits('');
-    setOtp('');
-    setError('');
-    setBusy(false);
-  }
-
-  async function sendCode() {
-    setError('');
-    if (!/^\d{10}$/.test(digits)) {
-      setError('Enter a valid 10-digit mobile number.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await authApi.sendPhoneOtp(digits);
-      setOtp('');
-      setStep('code');
-    } catch (err: any) {
-      setError(err?.message ?? 'Could not send the code');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirm() {
-    setError('');
-    if (otp.length < 4) {
-      setError('Enter the code we texted to your phone.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await authApi.verifyPhoneOtp(digits, otp);
-      const res = await profileApi.setPhone(digits);
-      onSaved(res.phone);
-      close();
-      Alert.alert('Done', 'Your phone number is saved.');
-    } catch (err: any) {
-      setError(err?.message ?? 'Something went wrong');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <View style={styles.schoolCard}>
-      <Text style={styles.schoolLabel}>Your phone</Text>
-      <Text style={styles.schoolName}>{phone ? showPhone(phone) : 'No phone yet'}</Text>
-      {step === 'view' ? (
-        <>
-          <Text style={styles.schoolNote}>
-            {phone ? 'You can change it. We will text a code to the new number.' : 'Add your mobile number. We will text a code to check it.'}
-          </Text>
-          <TouchableOpacity style={styles.schoolBtn} onPress={() => setStep('enter')}>
-            <Text style={styles.schoolBtnText}>{phone ? 'Change phone' : 'Add phone'}</Text>
-          </TouchableOpacity>
-        </>
-      ) : (
-        <>
-          {step === 'enter' ? (
-            <>
-              <Text style={styles.schoolNote}>Type your 10-digit mobile number (India, +91).</Text>
-              <TextInput
-                style={styles.fieldInput}
-                value={digits}
-                onChangeText={(t) => { setDigits(t.replace(/[^0-9]/g, '').slice(0, 10)); setError(''); }}
-                placeholder="98765 43210"
-                keyboardType="number-pad"
-                maxLength={10}
-              />
-            </>
-          ) : (
-            <>
-              <Text style={styles.schoolNote}>We texted a code to +91 {digits}.</Text>
-              <TextInput
-                style={styles.schoolCodeInput}
-                value={otp}
-                onChangeText={(t) => { setOtp(t.replace(/[^0-9]/g, '').slice(0, 6)); setError(''); }}
-                placeholder="------"
-                keyboardType="number-pad"
-                maxLength={6}
-              />
-            </>
-          )}
-          {error ? <Text style={styles.schoolError}>{error}</Text> : null}
-          <View style={styles.schoolRow}>
-            <TouchableOpacity style={[styles.schoolBtn, styles.schoolBtnGhost]} onPress={step === 'code' ? () => { setStep('enter'); setError(''); } : close} disabled={busy}>
-              <Text style={styles.schoolBtnGhostText}>{step === 'code' ? 'Back' : 'Cancel'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.schoolBtn, busy && styles.schoolBtnOff]} onPress={step === 'enter' ? sendCode : confirm} disabled={busy}>
-              <Text style={styles.schoolBtnText}>{busy ? 'Please wait...' : step === 'enter' ? 'Send code' : 'Verify & save'}</Text>
-            </TouchableOpacity>
-          </View>
-          {step === 'enter' ? null : (
-            <TouchableOpacity onPress={close} disabled={busy} style={styles.cancelLink}>
-              <Text style={styles.cancelLinkText}>Cancel</Text>
-            </TouchableOpacity>
-          )}
-        </>
-      )}
-    </View>
-  );
-}
-
 function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: number }) {
   return (
     <View style={styles.statCard}>
@@ -694,7 +359,8 @@ function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
   content: { padding: 20, paddingBottom: 40 },
-  title: { fontSize: 24, fontWeight: '800', color: '#1e293b', marginBottom: 4 },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
+  title: { flex: 1, fontSize: 24, fontWeight: '800', color: '#1e293b' },
   email: { fontSize: 14, color: '#64748b', marginBottom: 8 },
   schoolCard: { backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#c7d2fe', borderRadius: 14, padding: 14, marginBottom: 16 },
   schoolLabel: { fontSize: 11, fontWeight: '700', color: '#6366f1', marginBottom: 2 },

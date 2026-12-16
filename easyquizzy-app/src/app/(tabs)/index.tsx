@@ -1,6 +1,6 @@
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { BookOpen, Flame, Newspaper, Swords, Trophy, Zap } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -11,10 +11,12 @@ import {
   View
 } from "react-native";
 import { useAuth } from "../../hooks/useAuth";
+import { useStats } from "../../hooks/useStats";
 import { statsApi } from "../../lib/api";
 import { examApi } from "../../lib/exam-api";
 import { ExamCard, errorInfo, formatMarks, formatWhen, markingText } from "../../lib/exam-utils";
 import { POINTS_NAME } from "../../lib/labels";
+import { useSettings } from "../../lib/settings";
 
 // ---- Show / hide switches for the Home screen -------------------------------------------------
 // Nothing was deleted: the code of each part is still here. To bring a part back, set its switch to true.
@@ -47,7 +49,10 @@ const TOP_N = 10; // the school's top 50 come from the server; 10 are shown unti
 export default function HomeScreen() {
   const router = useRouter();
   const { user, serverWaking } = useAuth();
-  const [stats, setStats] = useState<Stats | null>(null);
+  // Coins / streak / level: shared with the rest of the app. The last known numbers show at once (no more "0" while
+  // the server answers), and a fresh answer replaces them. They are shown HERE only (not in Profile).
+  const { stats, refresh: load } = useStats();
+  const { settings } = useSettings();
   const [refreshing, setRefreshing] = useState(false);
 
   // School exams (the exams of the student's own school)
@@ -59,13 +64,6 @@ export default function HomeScreen() {
   const [boardState, setBoardState] = useState<Loadable>("loading");
   const [boardProblem, setBoardProblem] = useState<{ message: string; retry: boolean } | null>(null);
   const [showAll, setShowAll] = useState(false);
-
-  const load = async () => {
-    try {
-      const data = await statsApi.get();
-      setStats(data);
-    } catch {}
-  };
 
   const loadExams = async () => {
     setExamsProblem(null);
@@ -99,6 +97,13 @@ export default function HomeScreen() {
     if (SHOW_SCHOOL_EXAMS) loadExams();
     if (SHOW_LEADERBOARD) loadBoard();
   }, []);
+
+  // Every time Home comes back on screen (for example after a practice) the Coins are asked again
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -203,7 +208,7 @@ export default function HomeScreen() {
         <QuickCard
           icon={<Newspaper size={22} color="#6366f1" />}
           title="English Proficiency"
-          desc="10 fresh questions"
+          desc={settings.showQuestionCounts ? "10 fresh questions" : "Today's quiz"}
           onPress={() => router.push("/(tabs)/gk" as any)}
         />
         <QuickCard

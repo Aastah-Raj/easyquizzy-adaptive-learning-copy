@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ApiError, getToken, isSchoolRequiredError, quizApi } from '../../lib/api';
 import { countByLevel, loadPack } from '../../lib/question-bank';
+import { useSettings } from '../../lib/settings';
 
 type CatalogItem = { code: string; name: string; count: number };
 type CatalogChapter = CatalogItem & { subject_code: string | null; grades: string[] };
@@ -29,6 +30,15 @@ const PRESETS = [
   { key: 'exam', title: 'Mock exam 30', desc: '30 questions · 25 min', n: 30, secs: 1500 },
 ];
 
+// What the session cards say when the numbers are switched off (Settings > Number of questions)
+const SHORT_DESC: Record<string, string> = {
+  quick: 'A short practice',
+  adaptive: 'Gets easier or harder with your answers',
+  exam: 'A longer mock test',
+};
+// "Quick 10" -> "Quick", "Mock exam 30" -> "Mock exam"
+const withoutNumber = (t: string) => t.replace(/\s+\d+$/, '');
+
 // A "Try again" button makes sense when the server was asleep / not reachable (503, 504, no network, timeout).
 // NOT for 502 ("questions are not set up for your school"), 403 (school not active) or 429 (too many attempts):
 // those texts are shown as the server wrote them.
@@ -38,6 +48,9 @@ function isRetryable(e: unknown): boolean {
 
 export default function Practice() {
   const router = useRouter();
+  const { settings } = useSettings();
+  const showCounts = settings.showQuestionCounts;   // Settings: show how many questions
+  const showHelp = settings.showHelpText;           // Settings: the longer explaining sentences
   const [subject, setSubject] = useState<string | null>(null);   // subject code, e.g. HISTORY
   const [grade, setGrade] = useState<string | null>(null);       // class code, e.g. G7
   const [chapter, setChapter] = useState<string | null>(null);   // chapter code, e.g. RIVERS
@@ -132,7 +145,9 @@ export default function Practice() {
         <Text style={styles.title}>Practice</Text>
         <Text style={styles.subtitle}>
           {USE_LOCAL_BANK
-            ? 'Pick your level. After each question you see the right answer and the explanation in English and Hindi.'
+            ? (showHelp
+                ? 'Pick your level. After each question you see the right answer and the explanation in English and Hindi.'
+                : 'Pick your level, then a session.')
             : 'Adaptive engine picks questions tuned to your level.'}
         </Text>
 
@@ -141,9 +156,9 @@ export default function Practice() {
           <>
             <Text style={styles.sectionTitle}>Level</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
-              <Chip label={`All (${localTotal})`} active={!level} onPress={() => setLevel(null)} />
+              <Chip label={showCounts ? `All (${localTotal})` : 'All'} active={!level} onPress={() => setLevel(null)} />
               {localLevels.map(l => (
-                <Chip key={l.code} label={`${l.label} (${l.count})`} active={level === l.code} onPress={() => setLevel(l.code)} />
+                <Chip key={l.code} label={showCounts ? `${l.label} (${l.count})` : l.label} active={level === l.code} onPress={() => setLevel(l.code)} />
               ))}
             </ScrollView>
           </>
@@ -204,7 +219,7 @@ export default function Practice() {
 
         <Text style={styles.sectionTitle}>Pick a session</Text>
         {PRESETS.map(p => {
-          const short = available !== null && available < p.n;
+          const short = showCounts && available !== null && available < p.n;
           return (
             <TouchableOpacity
               key={p.key}
@@ -218,8 +233,12 @@ export default function Practice() {
                  <BookOpen size={22} color="#6366f1" />}
               </View>
               <View style={styles.presetText}>
-                <Text style={styles.presetTitle}>{p.title}</Text>
-                <Text style={styles.presetDesc}>{USE_LOCAL_BANK ? (p.key === 'adaptive' ? `${p.n} questions · gets easier or harder with your answers` : `${p.n} questions`) : p.desc}</Text>
+                <Text style={styles.presetTitle}>{showCounts ? p.title : withoutNumber(p.title)}</Text>
+                <Text style={styles.presetDesc}>
+                  {!showCounts
+                    ? SHORT_DESC[p.key]
+                    : USE_LOCAL_BANK ? (p.key === 'adaptive' ? `${p.n} questions · gets easier or harder with your answers` : `${p.n} questions`) : p.desc}
+                </Text>
                 {short && (
                   <Text style={styles.presetWarn}>
                     Only {available} question{available === 1 ? '' : 's'} available here
