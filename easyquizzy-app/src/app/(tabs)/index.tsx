@@ -1,4 +1,5 @@
 import { useFocusEffect, useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { BookOpen, Flame, Newspaper, Swords, Trophy, Zap } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -24,6 +25,7 @@ const SHOW_LEAGUE_CARD = false;   // the "BRO / League" card in the stats row
 const SHOW_SCHOOL_EXAMS = false;  // "School exams" + History link + exam cards
 const SHOW_LEADERBOARD = false;   // "Your school" leaderboard
 const BATTLE_ENABLED = false;     // 1v1 battle card is greyed out and can not be tapped (for now)
+const DAILY_TEST_ENABLED = false; // Daily Test card is greyed out and can not be tapped (for now). Set to true to bring it back.
 
 interface Stats {
   xp: number;
@@ -119,6 +121,7 @@ export default function HomeScreen() {
   const progress = ((stats?.xp ?? 0) % 100) / 100;
 
   return (
+    <SafeAreaView style={styles.container} edges={["top"]}>
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
@@ -206,14 +209,15 @@ export default function HomeScreen() {
       <Text style={styles.sectionTitle}>Quick start</Text>
       <View style={styles.quickGrid}>
         <QuickCard
-          icon={<Newspaper size={22} color="#6366f1" />}
-          title="English Proficiency"
-          desc={settings.showQuestionCounts ? "10 fresh questions" : "Today's quiz"}
+          icon={<Newspaper size={22} color={DAILY_TEST_ENABLED ? "#6366f1" : "#94a3b8"} />}
+          title="Daily Test"
+          desc={DAILY_TEST_ENABLED ? (settings.showQuestionCounts ? "10 fresh questions" : "Today's test") : "Coming soon"}
+          disabled={!DAILY_TEST_ENABLED}
           onPress={() => router.push("/(tabs)/gk" as any)}
         />
         <QuickCard
           icon={<BookOpen size={22} color="#6366f1" />}
-          title="Practice by topic"
+          title="English Proficiency"
           desc="Pick what to drill"
           onPress={() => router.push("/(tabs)/practice" as any)}
         />
@@ -256,6 +260,7 @@ export default function HomeScreen() {
         </>
       ) : null}
     </ScrollView>
+    </SafeAreaView>
   );
 }
 

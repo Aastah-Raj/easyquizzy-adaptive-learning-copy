@@ -48,8 +48,9 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "2482a0e1-80c9-4415-b1a6-1243ff15107c"
+        "projectId": "084688fd-f5f6-49f8-8757-3eb1e4510113"
       }
-    }
+    },
+    "owner": "easyquizzy"
   }
 }

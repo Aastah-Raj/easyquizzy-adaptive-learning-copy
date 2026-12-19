@@ -6,6 +6,8 @@ import { useAuth } from '../../hooks/useAuth';
 
 // Battle tab is greyed out and can not be opened (for now). Set to true to bring it back.
 const BATTLE_ENABLED = false;
+// Daily Test tab is greyed out and can not be opened (for now). Set to true to bring it back.
+const DAILY_TEST_ENABLED = false;
 
 export default function TabsLayout() {
   const { route } = useAuth();
@@ -64,8 +66,17 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="gk"
         options={{
-          title: 'English', // was 'Daily GK' ("English Proficiency" is too long for a tab label; the screen title can be long)
-          tabBarIcon: ({ color }) => <Newspaper size={22} color={color} />,
+          title: 'Daily Test', // was 'English' (and before that 'Daily GK'); the screen heading is "Daily Test" too
+          tabBarIcon: ({ color }) => <Newspaper size={22} color={DAILY_TEST_ENABLED ? color : '#cbd5e1'} />,
+          tabBarLabelStyle: DAILY_TEST_ENABLED ? undefined : { fontSize: 11, fontWeight: '600', color: '#cbd5e1' },
+          tabBarItemStyle: DAILY_TEST_ENABLED ? undefined : { opacity: 0.5 },
+          // Greyed out: tapping the tab does nothing
+          tabBarButton: DAILY_TEST_ENABLED ? undefined : () => (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', opacity: 0.5 }} pointerEvents="none">
+              <Newspaper size={22} color="#cbd5e1" />
+              <Text style={{ fontSize: 11, fontWeight: '600', color: '#cbd5e1', marginTop: 3 }}>Daily Test</Text>
+            </View>
+          ),
         }}
       />
       <Tabs.Screen

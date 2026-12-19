@@ -397,7 +397,7 @@ export default function AuthScreen() {
                   style={[styles.input, styles.codeInput]}
                   value={code}
                   onChangeText={(t: string) => setCode(t.replace(/[^0-9]/g, "").slice(0, 6))}
-                  placeholder="------"
+                  placeholder="------" placeholderTextColor="#cbd5e1"
                   keyboardType="number-pad"
                   maxLength={6}
                   autoFocus
@@ -433,7 +433,7 @@ export default function AuthScreen() {
                   style={[styles.input, styles.codeInput]}
                   value={phoneOtp}
                   onChangeText={(t: string) => setPhoneOtp(t.replace(/[^0-9]/g, "").slice(0, 6))}
-                  placeholder="------"
+                  placeholder="------" placeholderTextColor="#cbd5e1"
                   keyboardType="number-pad"
                   maxLength={6}
                   autoFocus
@@ -467,7 +467,7 @@ export default function AuthScreen() {
                     style={styles.input}
                     value={name}
                     onChangeText={setName}
-                    placeholder="Your name"
+                    placeholder="Your name" placeholderTextColor="#cbd5e1"
                     autoCapitalize="words"
                   />
                 </View>
@@ -482,7 +482,7 @@ export default function AuthScreen() {
                       style={[styles.input, styles.phoneInput]}
                       value={phone}
                       onChangeText={(t: string) => setPhone(t.replace(/[^0-9]/g, "").slice(0, 10))}
-                      placeholder="98765 43210"
+                      placeholder="98765 43210" placeholderTextColor="#cbd5e1"
                       keyboardType="number-pad"
                       maxLength={10}
                     />
@@ -497,7 +497,7 @@ export default function AuthScreen() {
                   style={styles.input}
                   value={email}
                   onChangeText={setEmail}
-                  placeholder="email@example.com"
+                  placeholder="email@example.com" placeholderTextColor="#cbd5e1"
                   keyboardType="email-address"
                   autoCapitalize="none"
                 />
@@ -511,7 +511,7 @@ export default function AuthScreen() {
                     style={[styles.input, styles.passwordInput]}
                     value={password}
                     onChangeText={setPassword}
-                    placeholder="••••••••"
+                    placeholder="••••••••" placeholderTextColor="#cbd5e1"
                     secureTextEntry={!showPassword}
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -537,7 +537,7 @@ export default function AuthScreen() {
                     style={[styles.input, styles.schoolInput]}
                     value={formatCode(schoolCode)}
                     onChangeText={onSchoolCode}
-                    placeholder="K7M2-QX9P"
+                    placeholder="K7M2-QX9P" placeholderTextColor="#cbd5e1"
                     autoCapitalize="characters"
                     autoCorrect={false}
                     maxLength={9}

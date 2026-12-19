@@ -9,7 +9,10 @@ import { PracticeRecord, ReviewItem, savePractice, Tally } from '../lib/progress
 import { getQuestions, loadPack, PackQuestion, pickQuestions } from '../lib/question-bank';
 
 // Practice with the questions that are built into the app (questions-data.ts, decrypted on the phone).
-// One question at a time. After you tap an option you see the right answer and the explanation in English and Hindi.
+// One question at a time. The student TAPS an option (it is only highlighted, it can still be changed).
+// The right answer is shown ONLY when the student presses "Show explanation": then the green/red marks, the
+// "Correct answer" line and the explanation (English and Hindi) appear together.
+// "Next" is always there: it keeps the tapped option as the answer and moves on (without showing the right answer).
 // Nothing is sent to the server here (no points / streak for now).
 //
 // ADAPTIVE mode (mode=adaptive, the "Adaptive 20" card):
@@ -100,10 +103,14 @@ function PracticeRun() {
   const total = adaptive ? Math.min(n, pool.length) : items.length;
 
   const [index, setIndex] = useState(0);
-  const [picked, setPicked] = useState<Record<number, number>>({});   // question number -> index of the tapped option
+  // question number -> option the student has TAPPED but not checked yet (can still be changed)
+  const [selected, setSelected] = useState<Record<number, number>>({});
+  // question number -> option that is LOCKED as the real answer (after Show explanation or Next)
+  const [picked, setPicked] = useState<Record<number, number>>({});
   const [moves, setMoves] = useState<Record<number, Move>>({});       // question number -> what happens to the next question
   const [finished, setFinished] = useState(false);
   const [showExp, setShowExp] = useState<Record<number, boolean>>({});   // question number -> explanation opened
+  const [revealed, setRevealed] = useState<Record<number, boolean>>({});   // question number -> the right answer is shown
   const scrollRef = useRef<ScrollView>(null);
 
   const score = items.reduce((s, it, i) => s + (picked[i] !== undefined && it.opts[picked[i]]?.isCorrect ? 1 : 0), 0);
@@ -113,8 +120,16 @@ function PracticeRun() {
     else router.replace('/(tabs)/practice' as any);
   }
 
+  // Tapping an option only highlights it. Nothing is revealed and the answer can still be changed.
   function choose(idx: number) {
-    if (picked[index] !== undefined) return;
+    if (picked[index] !== undefined) return;   // already checked: locked
+    setSelected((s) => ({ ...s, [index]: idx }));
+  }
+
+  // The tapped option becomes the final (locked) answer. Called by "Show explanation" and by "Next".
+  // Returns true when the adaptive mode added the next question.
+  function commitAnswer(idx: number): boolean {
+    if (picked[index] !== undefined) return false;
     setPicked((p) => ({ ...p, [index]: idx }));
 
     // adaptive: decide the NEXT question now (only the first time this question is answered)
@@ -124,15 +139,33 @@ function PracticeRun() {
       const want = Math.max(0, Math.min(4, curBand + (correct ? 1 : -1)));
       const used = new Set(items.map((it) => it.q.id));
       const nxt = pickFromBand(bands, want, used);
-      if (nxt) setItems((prev) => [...prev, buildShown(nxt.q, nxt.band)]);
       const move: Move = correct ? (want > curBand ? 'up' : 'top') : (want < curBand ? 'down' : 'bottom');
       setMoves((m) => ({ ...m, [index]: move }));
+      if (nxt) {
+        setItems((prev) => [...prev, buildShown(nxt.q, nxt.band)]);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // "Show explanation": locks the answer, shows the right answer + the explanation. Pressed again it hides / shows the explanation.
+  function onExplanation() {
+    if (!revealed[index]) {
+      const idx = selected[index];
+      if (picked[index] === undefined && idx === undefined) return;
+      if (picked[index] === undefined) commitAnswer(idx);
+      setRevealed((r) => ({ ...r, [index]: true }));
+      setShowExp((e) => ({ ...e, [index]: true }));
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 200);
+    } else {
+      setShowExp((e) => ({ ...e, [index]: !e[index] }));
     }
   }
 
   // the result is saved once on the phone (Profile shows it later), then the result screen opens
   const savedRef = useRef(false);
-  function finish() {
+  function finish(pk: Record<number, number> = picked) {
     if (!savedRef.current) {
       savedRef.current = true;
       const byLevel: Record<string, Tally> = {};
@@ -141,8 +174,8 @@ function PracticeRun() {
       let right = 0;
       let shown = 0;
       items.forEach((it, i) => {
-        if (picked[i] === undefined) return;
-        const ok = !!it.opts[picked[i]]?.isCorrect;
+        if (pk[i] === undefined) return;
+        const ok = !!it.opts[pk[i]]?.isCorrect;
         shown += 1;
         if (ok) right += 1;
         const l = (byLevel[it.q.lv] = byLevel[it.q.lv] ?? { right: 0, shown: 0 });
@@ -162,12 +195,12 @@ function PracticeRun() {
         // only answered questions go in the report (a skipped one has no "your answer" to show)
         const review: ReviewItem[] = items
           .map((it, i) => ({ it, i }))
-          .filter(({ i }) => picked[i] !== undefined)
+          .filter(({ i }) => pk[i] !== undefined)
           .map(({ it, i }) => ({
             question: it.q.s,
             options: it.opts.map((o) => o.text),
             correctIndex: it.opts.findIndex((o) => o.isCorrect),
-            selectedIndex: picked[i],
+            selectedIndex: pk[i],
             en: it.q.en,
             hi: it.q.hi,
           }));
@@ -192,8 +225,18 @@ function PracticeRun() {
   }
 
   function next() {
-    if (index >= total - 1 || index >= items.length - 1) {
-      finish();
+    let len = items.length;
+    let pk = picked;
+    if (picked[index] === undefined) {
+      // the tapped option is kept as the answer (the right answer is NOT shown)
+      const idx = selected[index];
+      if (idx === undefined) return;
+      const added = commitAnswer(idx);
+      pk = { ...picked, [index]: idx };
+      if (added) len += 1;
+    }
+    if (index >= total - 1 || index >= len - 1) {
+      finish(pk);
       return;
     }
     setIndex(index + 1);
@@ -249,7 +292,7 @@ function PracticeRun() {
 
           {adaptive ? (
             <View style={styles.summaryCard}>
-              <Text style={styles.summaryTitle}>How the difficulty moved</Text>
+              <Text style={styles.summaryTitle}>How the difficulty moved in {levelLabel}</Text>
               <Text style={styles.summaryPath}>{path}</Text>
               <Text style={styles.summaryHint}>1 = Very easy · 3 = Medium · 5 = Very hard</Text>
               {lastBand !== undefined ? (
@@ -278,11 +321,14 @@ function PracticeRun() {
   }
 
   const cur = items[index];
-  const answered = picked[index] !== undefined;
-  const pickedCorrect = answered && cur.opts[picked[index]].isCorrect;
+  const answered = picked[index] !== undefined;          // the answer is locked (Show explanation or Next was pressed)
+  const hasSelection = selected[index] !== undefined;    // an option is tapped
+  const isRevealed = !!revealed[index];                  // the right answer is shown
+  const pickedCorrect = isRevealed && answered && cur.opts[picked[index]].isCorrect;
   const correctText = cur.opts.find((o) => o.isCorrect)?.text ?? '';
   const isLast = index >= total - 1;
   const move = moves[index];
+  const canGoNext = hasSelection || answered;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -302,7 +348,7 @@ function PracticeRun() {
           <Text style={styles.progressText}>Question {index + 1} of {total}</Text>
           {adaptive && cur.band !== undefined ? (
             <View style={[styles.bandBadge, { backgroundColor: BAND_COLORS[cur.band] }]}>
-              <Text style={styles.bandBadgeText}>Level {cur.band + 1}: {BAND_NAMES[cur.band]}</Text>
+              <Text style={styles.bandBadgeText}>Difficulty {cur.band + 1}: {BAND_NAMES[cur.band]}</Text>
             </View>
           ) : null}
         </View>
@@ -325,14 +371,20 @@ function PracticeRun() {
 
           {cur.opts.map((o, idx) => {
             const isPicked = picked[index] === idx;
-            const showCorrect = answered && o.isCorrect;
-            const showWrong = answered && isPicked && !o.isCorrect;
+            const isSelected = !isRevealed && selected[index] === idx;   // tapped, right answer not shown yet: only highlighted
+            const showCorrect = isRevealed && o.isCorrect;
+            const showWrong = isRevealed && isPicked && !o.isCorrect;
             return (
               <TouchableOpacity
                 key={idx}
                 disabled={answered}
                 onPress={() => choose(idx)}
-                style={[styles.option, showCorrect && styles.optionCorrect, showWrong && styles.optionWrong]}
+                style={[
+                  styles.option,
+                  isSelected && styles.optionSelected,
+                  showCorrect && styles.optionCorrect,
+                  showWrong && styles.optionWrong,
+                ]}
               >
                 <Text style={styles.optionText}>{o.text}</Text>
                 {showCorrect ? <Check size={18} color="#059669" /> : null}
@@ -342,9 +394,18 @@ function PracticeRun() {
           })}
         </View>
 
-        {answered ? (
+        {/* appears as soon as an option is tapped; pressing it shows the right answer AND the explanation */}
+        {hasSelection || answered ? (
+          <TouchableOpacity style={styles.expBtn} onPress={onExplanation}>
+            <Text style={styles.expBtnText}>
+              {isRevealed && showExp[index] ? 'Hide explanation · व्याख्या छुपाएँ' : 'Show explanation · व्याख्या देखें'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {isRevealed ? (
           <>
-            {/* the right answer, shown right under the options */}
+            {/* the right answer */}
             <View style={[styles.verdict, pickedCorrect ? styles.verdictOk : styles.verdictBad]}>
               <Text style={[styles.verdictTitle, pickedCorrect ? styles.okText : styles.badText]}>
                 {pickedCorrect ? 'Correct!' : 'Not quite'}
@@ -363,16 +424,6 @@ function PracticeRun() {
                 </Text>
               </View>
             ) : null}
-
-            {/* The explanation stays hidden until the student taps the button */}
-            <TouchableOpacity
-              style={styles.expBtn}
-              onPress={() => setShowExp((e) => ({ ...e, [index]: !e[index] }))}
-            >
-              <Text style={styles.expBtnText}>
-                {showExp[index] ? 'Hide explanation · व्याख्या छुपाएँ' : 'Show explanation · व्याख्या देखें'}
-              </Text>
-            </TouchableOpacity>
 
             {/* explanation in English and Hindi */}
             {showExp[index] ? (
@@ -398,7 +449,7 @@ function PracticeRun() {
         ) : null}
       </ScrollView>
 
-      {/* bottom bar: always visible */}
+      {/* bottom bar: always visible. Next keeps the tapped option as the answer and moves on. */}
       <View style={styles.footer}>
         <TouchableOpacity
           style={[styles.navBtn, styles.prevBtn, index === 0 && styles.prevBtnOff]}
@@ -408,8 +459,8 @@ function PracticeRun() {
           <Text style={[styles.prevBtnText, index === 0 && styles.prevBtnTextOff]}>Previous</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.navBtn, styles.primaryBtn, !answered && styles.primaryBtnOff]}
-          disabled={!answered}
+          style={[styles.navBtn, styles.primaryBtn, !canGoNext && styles.primaryBtnOff]}
+          disabled={!canGoNext}
           onPress={next}
         >
           <Text style={styles.primaryBtnText}>{isLast ? 'See result' : 'Next'}</Text>
@@ -441,6 +492,7 @@ const styles = StyleSheet.create({
   qTextFlex: { flex: 1 },
   qText: { fontSize: 16, fontWeight: '600', color: '#1e293b', marginBottom: 14, lineHeight: 22 },
   option: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, marginBottom: 8 },
+  optionSelected: { borderColor: '#6366f1', backgroundColor: '#eef2ff' },
   optionCorrect: { borderColor: '#10b981', backgroundColor: '#d1fae5' },
   optionWrong: { borderColor: '#ef4444', backgroundColor: '#fee2e2' },
   optionText: { fontSize: 14, color: '#1e293b', flex: 1 },

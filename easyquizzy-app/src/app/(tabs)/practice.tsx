@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
 import { BookOpen, Sparkles, Zap } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, getToken, isSchoolRequiredError, quizApi } from '../../lib/api';
-import { countByLevel, loadPack } from '../../lib/question-bank';
+import { countByLevel, getQuestions, loadPack } from '../../lib/question-bank';
 import { useSettings } from '../../lib/settings';
 
 type CatalogItem = { code: string; name: string; count: number };
@@ -27,16 +28,17 @@ const MIN_QUESTIONS_FOR_CHAPTER = 5;
 const PRESETS = [
   { key: 'quick', title: 'Quick 10', desc: '10 questions · 5 min', n: 10, secs: 300 },
   { key: 'adaptive', title: 'Adaptive 20', desc: '20 questions · 12 min', n: 20, secs: 720 },
-  { key: 'exam', title: 'Mock exam 30', desc: '30 questions · 25 min', n: 30, secs: 1500 },
+  // key stays 'exam' (saved practice history and the practice screen use it); only the name students see changed
+  { key: 'exam', title: 'Full Test 30', desc: '30 questions · 25 min', n: 30, secs: 1500 },
 ];
 
 // What the session cards say when the numbers are switched off (Settings > Number of questions)
 const SHORT_DESC: Record<string, string> = {
   quick: 'A short practice',
   adaptive: 'Gets easier or harder with your answers',
-  exam: 'A longer mock test',
+  exam: 'A full-length test',
 };
-// "Quick 10" -> "Quick", "Mock exam 30" -> "Mock exam"
+// "Quick 10" -> "Quick", "Full Test 30" -> "Full Test"
 const withoutNumber = (t: string) => t.replace(/\s+\d+$/, '');
 
 // A "Try again" button makes sense when the server was asleep / not reachable (503, 504, no network, timeout).
@@ -103,6 +105,37 @@ export default function Practice() {
     ? (level ? (localLevels.find(l => l.code === level)?.count ?? 0) : localTotal)
     : (grade ? null : (chapterInfo?.count ?? subjectInfo?.count ?? null));
 
+  // ---- the session cards follow the chosen level ----
+  // scope = the level the student picked, used in the card texts ("A short practice in A1")
+  const scope = level ? (localLevels.find(l => l.code === level)?.label ?? level) : 'all levels';
+  // Adaptive needs questions of different difficulty inside the chosen level (all levels together always have)
+  const adaptiveVaries = useMemo(() => {
+    if (!USE_LOCAL_BANK) return true;
+    return new Set(getQuestions(level).map((q) => q.d)).size >= 2;
+  }, [level]);
+
+  // a card is greyed out ONLY when the session can not run for this level (and says why)
+  function blockedReason(p: typeof PRESETS[number]): string | null {
+    if (available !== null && available < p.n) {
+      return `Only ${available} question${available === 1 ? '' : 's'} in ${scope}. Pick another level.`;
+    }
+    if (p.key === 'adaptive' && !adaptiveVaries) {
+      return `Adaptive needs easy and hard questions mixed. Not possible in ${scope}.`;
+    }
+    return null;
+  }
+
+  function sessionDesc(p: typeof PRESETS[number]): string {
+    if (p.key === 'adaptive') {
+      const base = level
+        ? `Starts at Medium, then easier or harder inside ${scope}`
+        : 'Starts at Medium and finds your level across all levels';
+      return showCounts ? `${p.n} questions · ${base}` : base;
+    }
+    const what = p.key === 'quick' ? 'A short practice' : 'A full-length test';
+    return showCounts ? `${p.n} questions from ${scope}` : `${what} in ${scope}`;
+  }
+
   function pickSubject(code: string | null) { setSubject(code); setGrade(null); setChapter(null); }
   function pickGrade(code: string | null) { setGrade(code); setChapter(null); }
 
@@ -140,13 +173,13 @@ export default function Practice() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Practice</Text>
         <Text style={styles.subtitle}>
           {USE_LOCAL_BANK
             ? (showHelp
-                ? 'Pick your level. After each question you see the right answer and the explanation in English and Hindi.'
+                ? 'Pick your level. Tap an answer, then press Check answer to see the right answer and the explanation in English and Hindi.'
                 : 'Pick your level, then a session.')
             : 'Adaptive engine picks questions tuned to your level.'}
         </Text>
@@ -156,11 +189,12 @@ export default function Practice() {
           <>
             <Text style={styles.sectionTitle}>Level</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.topicScroll}>
-              <Chip label={showCounts ? `All (${localTotal})` : 'All'} active={!level} onPress={() => setLevel(null)} />
+              <Chip label={showCounts ? `All (${localTotal})` : 'All'} active={!level} dim={!!level} onPress={() => setLevel(null)} />
               {localLevels.map(l => (
-                <Chip key={l.code} label={showCounts ? `${l.label} (${l.count})` : l.label} active={level === l.code} onPress={() => setLevel(l.code)} />
+                <Chip key={l.code} label={showCounts ? `${l.label} (${l.count})` : l.label} active={level === l.code} dim={!!level && level !== l.code} onPress={() => setLevel(l.code)} />
               ))}
             </ScrollView>
+            <Text style={styles.practising}>Practising: <Text style={styles.practisingBold}>{level ? scope : 'All levels'}</Text></Text>
           </>
         )}
 
@@ -219,12 +253,12 @@ export default function Practice() {
 
         <Text style={styles.sectionTitle}>Pick a session</Text>
         {PRESETS.map(p => {
-          const short = showCounts && available !== null && available < p.n;
+          const reason = USE_LOCAL_BANK ? blockedReason(p) : null;   // not null = this session can not run for the chosen level
           return (
             <TouchableOpacity
               key={p.key}
-              style={[styles.presetCard, busy !== null && styles.presetCardDisabled]}
-              disabled={busy !== null}
+              style={[styles.presetCard, (busy !== null || !!reason) && styles.presetCardDisabled]}
+              disabled={busy !== null || !!reason}
               onPress={() => start(p)}
             >
               <View style={styles.presetIcon}>
@@ -235,15 +269,9 @@ export default function Practice() {
               <View style={styles.presetText}>
                 <Text style={styles.presetTitle}>{showCounts ? p.title : withoutNumber(p.title)}</Text>
                 <Text style={styles.presetDesc}>
-                  {!showCounts
-                    ? SHORT_DESC[p.key]
-                    : USE_LOCAL_BANK ? (p.key === 'adaptive' ? `${p.n} questions · gets easier or harder with your answers` : `${p.n} questions`) : p.desc}
+                  {USE_LOCAL_BANK ? sessionDesc(p) : (showCounts ? p.desc : SHORT_DESC[p.key])}
                 </Text>
-                {short && (
-                  <Text style={styles.presetWarn}>
-                    Only {available} question{available === 1 ? '' : 's'} available here
-                  </Text>
-                )}
+                {reason ? <Text style={styles.presetWarn}>{reason}</Text> : null}
               </View>
               {busy === p.key && <Text style={styles.loading}>...</Text>}
             </TouchableOpacity>
@@ -260,9 +288,9 @@ export default function Practice() {
   );
 }
 
-function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+function Chip({ label, active, onPress, dim }: { label: string; active: boolean; onPress: () => void; dim?: boolean }) {
   return (
-    <TouchableOpacity style={[styles.topicChip, active && styles.topicChipActive]} onPress={onPress}>
+    <TouchableOpacity style={[styles.topicChip, active && styles.topicChipActive, dim && styles.topicChipDim]} onPress={onPress}>
       <Text style={[styles.topicText, active && styles.topicTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -277,6 +305,9 @@ const styles = StyleSheet.create({
   topicScroll: { marginBottom: 20 },
   topicChip: { borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8, marginRight: 8, backgroundColor: '#fff' },
   topicChipActive: { borderColor: '#6366f1', backgroundColor: '#6366f1' },
+  topicChipDim: { opacity: 0.55 },   // a level is chosen: the other levels look lighter (still tappable)
+  practising: { fontSize: 12, color: '#64748b', marginTop: -10, marginBottom: 20 },
+  practisingBold: { fontWeight: '800', color: '#4338ca' },
   topicText: { fontSize: 13, fontWeight: '600', color: '#475569' },
   topicTextActive: { color: '#fff' },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -10, marginBottom: 16 },

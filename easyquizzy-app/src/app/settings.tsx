@@ -1,9 +1,14 @@
 import { useRouter } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
-import { SafeAreaView, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
-import { EmailCard, NameCard, PhoneCard, SchoolCard } from '../components/account-cards';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AccountGroup, EmailCard, NameCard, PhoneCard, SchoolCard } from '../components/account-cards';
 import { useAuth } from '../hooks/useAuth';
 import { useSettings } from '../lib/settings';
+
+// ---- Show / hide switches for the Settings screen ---------------------------------------------
+// Nothing was deleted: the code is still here. To bring a part back, set its switch to true.
+const SHOW_QUESTION_COUNTS_SWITCH = false;   // "Number of questions" switch (removed from the screen)
 
 // Settings: the account details (name, school, email, phone) and what the screens show.
 // Opened with the gear icon in Profile.
@@ -17,64 +22,100 @@ export default function SettingsScreen() {
     else router.replace('/(tabs)' as any);
   };
 
+  const displayName = user?.display_name?.trim() || 'Student';
+  const initial = displayName.charAt(0).toUpperCase();
+
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <TouchableOpacity style={styles.backRow} onPress={goBack} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-          <ChevronLeft size={22} color="#6366f1" />
-          <Text style={styles.backText}>Back</Text>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      {/* fixed top bar */}
+      <View style={styles.topBar}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={goBack}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+        >
+          <ChevronLeft size={26} color="#1e293b" />
         </TouchableOpacity>
-        <Text style={styles.title}>Settings</Text>
+        <Text style={styles.topTitle}>Settings</Text>
+        <View style={styles.backBtn} />
+      </View>
 
-        <Text style={styles.sectionTitle}>Account</Text>
-        <NameCard />
-        <SchoolCard schoolName={user?.school_name ?? null} hasSchool={!!user?.school_id} />
-        <EmailCard email={user?.email ?? ''} />
-        <PhoneCard />
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          {/* who is signed in */}
+          <View style={styles.profileHead}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{initial}</Text>
+            </View>
+            <Text style={styles.profileName} numberOfLines={1}>{displayName}</Text>
+            {user?.email ? <Text style={styles.profileEmail} numberOfLines={1}>{user.email}</Text> : null}
+          </View>
 
-        <Text style={styles.sectionTitle}>What the screens show</Text>
-        <View style={styles.card}>
-          <View style={styles.row}>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Number of questions</Text>
-              <Text style={styles.rowDesc}>Show how many questions each level and session has.</Text>
+          <Text style={styles.sectionTitle}>ACCOUNT</Text>
+          <AccountGroup>
+            <NameCard />
+            <SchoolCard schoolName={user?.school_name ?? null} hasSchool={!!user?.school_id} />
+            <EmailCard email={user?.email ?? ''} />
+            <PhoneCard />
+          </AccountGroup>
+
+          <Text style={styles.sectionTitle}>PREFERENCES</Text>
+          <View style={styles.card}>
+            {SHOW_QUESTION_COUNTS_SWITCH ? (
+              <View style={[styles.prefRow, styles.prefRowBorder]}>
+                <View style={styles.prefText}>
+                  <Text style={styles.prefTitle}>Number of questions</Text>
+                  <Text style={styles.prefDesc}>Show how many questions each level and session has.</Text>
+                </View>
+                <Switch
+                  value={settings.showQuestionCounts}
+                  onValueChange={(v) => void setSetting('showQuestionCounts', v)}
+                  trackColor={{ false: '#e2e8f0', true: '#a5b4fc' }}
+                  thumbColor={settings.showQuestionCounts ? '#6366f1' : '#f8fafc'}
+                />
+              </View>
+            ) : null}
+            <View style={styles.prefRow}>
+              <View style={styles.prefText}>
+                <Text style={styles.prefTitle}>Extra help text</Text>
+                <Text style={styles.prefDesc}>Longer hints on the screens</Text>
+              </View>
+              <Switch
+                value={settings.showHelpText}
+                onValueChange={(v) => void setSetting('showHelpText', v)}
+                trackColor={{ false: '#e2e8f0', true: '#a5b4fc' }}
+                thumbColor={settings.showHelpText ? '#6366f1' : '#f8fafc'}
+              />
             </View>
-            <Switch
-              value={settings.showQuestionCounts}
-              onValueChange={(v) => void setSetting('showQuestionCounts', v)}
-              trackColor={{ false: '#e2e8f0', true: '#a5b4fc' }}
-              thumbColor={settings.showQuestionCounts ? '#6366f1' : '#f8fafc'}
-            />
           </View>
-          <View style={[styles.row, styles.rowLast]}>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Extra help text</Text>
-              <Text style={styles.rowDesc}>Show the longer explaining sentences on the screens.</Text>
-            </View>
-            <Switch
-              value={settings.showHelpText}
-              onValueChange={(v) => void setSetting('showHelpText', v)}
-              trackColor={{ false: '#e2e8f0', true: '#a5b4fc' }}
-              thumbColor={settings.showHelpText ? '#6366f1' : '#f8fafc'}
-            />
-          </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
-  content: { padding: 20, paddingBottom: 40 },
-  backRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, alignSelf: 'flex-start' },
-  backText: { color: '#6366f1', fontSize: 15, fontWeight: '600' },
-  title: { fontSize: 24, fontWeight: '800', color: '#1e293b', marginBottom: 16 },
-  sectionTitle: { fontSize: 13, fontWeight: '700', color: '#64748b', marginBottom: 10, marginTop: 4 },
-  card: { backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 16, marginBottom: 20, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, gap: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  rowLast: { borderBottomWidth: 0 },
-  rowText: { flex: 1 },
-  rowTitle: { fontSize: 14, fontWeight: '700', color: '#1e293b' },
-  rowDesc: { fontSize: 12, color: '#64748b', marginTop: 2 },
+  flex: { flex: 1 },
+  content: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 80, width: '100%', maxWidth: 640, alignSelf: 'center' },
+
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 6 },
+  backBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  topTitle: { fontSize: 17, fontWeight: '800', color: '#1e293b' },
+
+  profileHead: { alignItems: 'center', paddingTop: 8, paddingBottom: 24 },
+  avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: '#6366f1', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  avatarText: { color: '#fff', fontSize: 30, fontWeight: '800' },
+  profileName: { fontSize: 20, fontWeight: '800', color: '#1e293b', maxWidth: '90%' },
+  profileEmail: { fontSize: 13, color: '#64748b', marginTop: 2, maxWidth: '90%' },
+
+  sectionTitle: { fontSize: 12, fontWeight: '700', color: '#94a3b8', letterSpacing: 0.8, marginBottom: 8, marginLeft: 4 },
+  card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#e8ecf4', paddingHorizontal: 14, marginBottom: 24 },
+  prefRow: { flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingVertical: 10, gap: 12 },
+  prefRowBorder: { borderBottomWidth: 1, borderBottomColor: '#eef2f7' },
+  prefText: { flex: 1 },
+  prefTitle: { fontSize: 15, fontWeight: '700', color: '#1e293b' },
+  prefDesc: { fontSize: 12, color: '#64748b', marginTop: 2 },
 });

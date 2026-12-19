@@ -1,11 +1,12 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Crown, Flame, LogOut, Settings as SettingsIcon, Trophy, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 // import { HistorySection } from '../../components/history-section';
-import { EmailCard, PhoneCard, SchoolCard } from '../../components/account-cards';
 import HistorySection from '../../components/history-section';
 import { patchUser, useAuth } from '../../hooks/useAuth';
+import { EmailCard, PhoneCard, SchoolCard } from '../../components/account-cards';
 import { useStats } from '../../hooks/useStats';
 import { profileApi } from '../../lib/api';
 import { POINTS_NAME } from '../../lib/labels';
@@ -66,17 +67,24 @@ export default function Profile() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {/* The heading is the student's NAME; the gear opens Settings (school, email, phone, display options) */}
-        <View style={styles.headRow}>
-          <Text style={styles.title} numberOfLines={1}>{user?.display_name?.trim() || 'Profile'}</Text>
-          <TouchableOpacity onPress={() => router.push('/settings' as any)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Settings">
-            <SettingsIcon size={24} color="#64748b" />
-          </TouchableOpacity>
-        </View>
-        {SHOW_EMAIL_IN_HEADER ? <Text style={styles.email}>{user?.email ?? ''}</Text> : null}
+    <SafeAreaView style={styles.container} edges={['top']}>
+      {/* Fixed header (stays visible while the page scrolls): the heading is the student's NAME;
+          the gear is the ONLY way into Settings (school, email, phone, display options), on the top-right corner. */}
+      <View style={styles.headRow}>
+        <Text style={styles.title} numberOfLines={1}>{user?.display_name?.trim() || 'Profile'}</Text>
+        <TouchableOpacity
+          style={styles.gearBtn}
+          onPress={() => router.push('/settings' as any)}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
+        >
+          <SettingsIcon size={22} color="#4338ca" />
+        </TouchableOpacity>
+      </View>
+      {SHOW_EMAIL_IN_HEADER ? <Text style={[styles.email, styles.headPad]}>{user?.email ?? ''}</Text> : null}
 
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {/* School, email and phone are in Settings now (switch above brings them back here) */}
         {SHOW_ACCOUNT_CARDS ? (
           <>
@@ -94,7 +102,7 @@ export default function Profile() {
           </View>
         ) : null}
 
-        {SHOW_MY_PROGRESS ? <MyProgress records={records} onOpenRecord={(recId) => router.push(`/practice/${recId}` as any)} /> : null}
+        {SHOW_MY_PROGRESS ? <MyProgress records={records} /> : null}
 
         {/* Badges */}
         {SHOW_BADGES ? (
@@ -129,7 +137,7 @@ export default function Profile() {
             style={styles.input}
             value={name}
             onChangeText={setName}
-            placeholder="Your name"
+            placeholder="Your name" placeholderTextColor="#cbd5e1"
           />
           <TouchableOpacity style={[styles.saveBtn, busy && styles.saveBtnDisabled]} disabled={busy} onPress={save}>
             <Text style={styles.saveBtnText}>{busy ? 'Saving...' : 'Save changes'}</Text>
@@ -158,7 +166,7 @@ const TOPICS_SHOWN = 6;   // "By topic" shows this many (the weakest first); the
 
 const levelName = (code: string) => (code === 'PRE_A1' ? 'Pre-A1' : code);
 const subjectName = (code: string) => code.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-const modeName = (mode: string) => (mode === 'adaptive' ? 'Adaptive' : mode === 'exam' ? 'Mock exam' : 'Quick');
+const modeName = (mode: string) => (mode === 'adaptive' ? 'Adaptive' : mode === 'exam' ? 'Full Test' : 'Quick');
 const dateText = (ms: number) => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
 const pctOf = (right: number, shown: number) => (shown > 0 ? Math.round((right / shown) * 100) : 0);
 // green = strong, amber = so-so, red = weak
@@ -190,7 +198,7 @@ function BarRow({ label, right, shown, wide }: { label: string; right: number; s
   );
 }
 
-function MyProgress({ records, onOpenRecord }: { records: PracticeRecord[]; onOpenRecord: (id: string) => void }) {
+function MyProgress({ records }: { records: PracticeRecord[] }) {
   const [showAll, setShowAll] = useState(false);
   const [showAllTopics, setShowAllTopics] = useState(false);
 
@@ -285,17 +293,10 @@ function MyProgress({ records, onOpenRecord }: { records: PracticeRecord[]; onOp
         ) : null}
 
         <Text style={styles.progLabel}>Recent practices</Text>
-        <Text style={styles.progHint}>Tap one to see its questions, your answers and the explanations again</Text>
         {listed.map((r) => {
           const p = pctOf(r.score, r.total);
-          const reviewable = !!r.review?.length;
           return (
-            <TouchableOpacity
-              key={r.id}
-              style={styles.recentRow}
-              disabled={!reviewable}
-              onPress={() => onOpenRecord(r.id)}
-            >
+            <View key={r.id} style={styles.recentRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.recentTitle}>{modeName(r.mode)} · {r.levelLabel}</Text>
                 <Text style={styles.recentSub}>
@@ -305,7 +306,7 @@ function MyProgress({ records, onOpenRecord }: { records: PracticeRecord[]; onOp
               <View style={[styles.recentPill, { backgroundColor: colorFor(p) }]}>
                 <Text style={styles.recentPillText}>{r.score}/{r.total}</Text>
               </View>
-            </TouchableOpacity>
+            </View>
           );
         })}
         {records.length > 5 ? (
@@ -330,10 +331,12 @@ function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
-  content: { padding: 20, paddingBottom: 40 },
-  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
+  content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 },
+  headPad: { paddingHorizontal: 20 },
   title: { flex: 1, fontSize: 24, fontWeight: '800', color: '#1e293b' },
   email: { fontSize: 14, color: '#64748b', marginBottom: 8 },
+  gearBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#eef2ff', alignItems: 'center', justifyContent: 'center' },
   schoolCard: { backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#c7d2fe', borderRadius: 14, padding: 14, marginBottom: 16 },
   schoolLabel: { fontSize: 11, fontWeight: '700', color: '#6366f1', marginBottom: 2 },
   schoolName: { fontSize: 16, fontWeight: '700', color: '#1e293b' },

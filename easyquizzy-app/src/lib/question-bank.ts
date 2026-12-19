@@ -115,3 +115,45 @@ export function countByLevel(): Record<string, number> {
   for (const q of loadPack().questions) out[q.lv] = (out[q.lv] ?? 0) + 1;
   return out;
 }
+
+// ---- NEW: find a pack question for a question that came from somewhere else ----
+// The daily English quiz (English tab) comes from the server. Its questions are the same questions as the pack,
+// so the Hindi explanation of the pack can be shown there too. The match is made on the question text AND its
+// options (the same text with other options, for example "Which word is spelled correctly?", is a different question).
+// If the options differ a little, the question text alone is used, but only when that text is in the pack once.
+// Returns null when there is no match: the screen then simply shows the English explanation only.
+function norm(t: string): string {
+  return String(t ?? "")
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201B\u2032]/g, "'")     // curly single quotes
+    .replace(/[\u201C\u201D\u201E\u2033]/g, '"')     // curly double quotes
+    .replace(/[\u2013\u2014\u2212]/g, "-")           // dashes
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+let packIndex: { full: Map<string, PackQuestion>; stems: Map<string, PackQuestion[]> } | null = null;
+
+function buildIndex() {
+  const full = new Map<string, PackQuestion>();
+  const stems = new Map<string, PackQuestion[]>();
+  for (const q of loadPack().questions) {
+    const stem = norm(q.s);
+    const key = stem + "||" + q.o.map(norm).sort().join("|");
+    if (!full.has(key)) full.set(key, q);
+    const list = stems.get(stem) ?? [];
+    list.push(q);
+    stems.set(stem, list);
+  }
+  packIndex = { full, stems };
+}
+
+export function findPackQuestion(stem: string, options: string[] = []): PackQuestion | null {
+  if (!packIndex) buildIndex();
+  const idx = packIndex!;
+  const s = norm(stem);
+  const hit = idx.full.get(s + "||" + options.map(norm).sort().join("|"));
+  if (hit) return hit;
+  const same = idx.stems.get(s);
+  return same && same.length === 1 ? same[0] : null;
+}
