@@ -1,12 +1,10 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Crown, Flame, LogOut, Settings as SettingsIcon, Trophy, Zap } from 'lucide-react-native';
+import { ChevronRight, ClipboardList, Crown, Flame, History, LogOut, Settings as SettingsIcon, Trophy, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-// import { HistorySection } from '../../components/history-section';
-import HistorySection from '../../components/history-section';
-import { patchUser, useAuth } from '../../hooks/useAuth';
 import { EmailCard, PhoneCard, SchoolCard } from '../../components/account-cards';
+import { patchUser, useAuth } from '../../hooks/useAuth';
 import { useStats } from '../../hooks/useStats';
 import { profileApi } from '../../lib/api';
 import { POINTS_NAME } from '../../lib/labels';
@@ -102,37 +100,9 @@ export default function Profile() {
           </View>
         ) : null}
 
-        {SHOW_MY_PROGRESS ? <MyProgress records={records} /> : null}
-
-        {/* Badges */}
-        {SHOW_BADGES ? (
-          <>
-            <Text style={styles.sectionTitle}>Badges</Text>
-            <View style={styles.card}>
-              {badges.length === 0 ? (
-                <Text style={styles.emptyText}>Take your first quiz to earn badges.</Text>
-              ) : (
-                <View style={styles.badgesRow}>
-                  {badges.map((b, i) => (
-                    <View key={i} style={styles.badgeItem}>
-                      <Text style={styles.badgeEmoji}>{b.icon ?? '🏅'}</Text>
-                      <Text style={styles.badgeName}>{b.name}</Text>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
-          </>
-        ) : null}
-
-        {/* History of finished tests (saved on the server, still there after logout/login).
-            There are no guest accounts any more, so isGuest is always false. */}
-        {/* <HistorySection isGuest={false} /> */}
-        {SHOW_MY_EXAMS ? <HistorySection /> : null}
-
         {SHOW_NAME_EDIT_IN_PROFILE ? (
         <View style={styles.card}>
-          <Text style={styles.label}>Display name</Text>
+          <Text style={styles.sectionLabel}>Display name</Text>
           <TextInput
             style={styles.input}
             value={name}
@@ -145,17 +115,79 @@ export default function Profile() {
         </View>
         ) : null}
 
-        <TouchableOpacity style={styles.upgradeBtn} onPress={() => router.push('/pricing' as any)}>
-          <Crown size={18} color="#fff" />
-          <Text style={styles.upgradeBtnText}>Upgrade</Text>
-        </TouchableOpacity>
+        {/* ---- Activity: everything the student has taken, and how they're doing ---- */}
+        <SectionHeader title="Activity" />
+        <NavRow
+          icon={<ClipboardList size={18} color="#6366f1" />}
+          title="Reports"
+          sub="Every quiz & practice, with areas to improve"
+          onPress={() => router.push('/reports' as any)}
+        />
+        {SHOW_MY_EXAMS ? (
+          <NavRow
+            icon={<History size={18} color="#6366f1" />}
+            title="My exams"
+            sub="Finished school exams"
+            onPress={() => router.push('/exams/history' as any)}
+          />
+        ) : null}
 
-        <TouchableOpacity style={styles.signOutBtn} onPress={handleSignOut}>
-          <LogOut size={18} color="#ef4444" />
-          <Text style={styles.signOutText}>Sign out</Text>
-        </TouchableOpacity>
+        {SHOW_MY_PROGRESS ? <MyProgress records={records} onOpenRecord={(recId) => router.push(`/practice/${recId}` as any)} /> : null}
+
+        {SHOW_BADGES ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionLabel}>Badges</Text>
+            {badges.length === 0 ? (
+              <Text style={styles.emptyText}>Take your first quiz to earn badges.</Text>
+            ) : (
+              <View style={styles.badgesRow}>
+                {badges.map((b, i) => (
+                  <View key={i} style={styles.badgeItem}>
+                    <Text style={styles.badgeEmoji}>{b.icon ?? '🏅'}</Text>
+                    <Text style={styles.badgeName}>{b.name}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        ) : null}
+
+        {/* ---- More ---- */}
+        <SectionHeader title="More" />
+        <NavRow
+          icon={<Crown size={18} color="#6366f1" />}
+          title="Upgrade"
+          sub="Unlock premium features"
+          onPress={() => router.push('/pricing' as any)}
+        />
+        <NavRow
+          icon={<LogOut size={18} color="#ef4444" />}
+          title="Sign out"
+          onPress={handleSignOut}
+          danger
+        />
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+// ---- Small uppercase label above a stack of cards, grouping what belongs together (Account / Activity / More) ----
+function SectionHeader({ title }: { title: string }) {
+  return <Text style={styles.sectionHeader}>{title}</Text>;
+}
+
+// ---- One row of the kind used throughout: an icon badge, a title (+ optional subtitle), and a chevron.
+// `danger` tints it red (Sign out) and drops the subtitle/chevron, matching how destructive rows read elsewhere. ----
+function NavRow({ icon, title, sub, onPress, danger }: { icon: React.ReactNode; title: string; sub?: string; onPress: () => void; danger?: boolean }) {
+  return (
+    <TouchableOpacity style={[styles.navRow, danger && styles.navRowDanger]} onPress={onPress} activeOpacity={0.7}>
+      <View style={[styles.navRowIcon, danger && styles.navRowIconDanger]}>{icon}</View>
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.navRowTitle, danger && styles.navRowTitleDanger]}>{title}</Text>
+        {sub ? <Text style={styles.navRowSub}>{sub}</Text> : null}
+      </View>
+      {!danger ? <ChevronRight size={20} color="#94a3b8" /> : null}
+    </TouchableOpacity>
   );
 }
 
@@ -198,18 +230,16 @@ function BarRow({ label, right, shown, wide }: { label: string; right: number; s
   );
 }
 
-function MyProgress({ records }: { records: PracticeRecord[] }) {
+function MyProgress({ records, onOpenRecord }: { records: PracticeRecord[]; onOpenRecord?: (id: string) => void }) {
   const [showAll, setShowAll] = useState(false);
   const [showAllTopics, setShowAllTopics] = useState(false);
 
   if (records.length === 0) {
     return (
-      <>
-        <Text style={styles.sectionTitle}>My Progress</Text>
-        <View style={styles.card}>
-          <Text style={styles.emptyText}>Finish a practice to see your scores and progress here.</Text>
-        </View>
-      </>
+      <View style={styles.card}>
+        <Text style={styles.sectionLabel}>My Progress</Text>
+        <Text style={styles.emptyText}>Finish a practice to see your scores and progress here.</Text>
+      </View>
     );
   }
 
@@ -246,76 +276,79 @@ function MyProgress({ records }: { records: PracticeRecord[] }) {
   const listed = records.slice(0, showAll ? 30 : 5);
 
   return (
-    <>
-      <Text style={styles.sectionTitle}>My Progress</Text>
-      <View style={styles.card}>
-        <View style={styles.progSummary}>
-          <View style={styles.progBox}><Text style={styles.progNum}>{records.length}</Text><Text style={styles.progCap}>Practices</Text></View>
-          <View style={styles.progBox}><Text style={[styles.progNum, { color: colorFor(avg) }]}>{avg}%</Text><Text style={styles.progCap}>Average</Text></View>
-          <View style={styles.progBox}><Text style={[styles.progNum, { color: colorFor(best) }]}>{best}%</Text><Text style={styles.progCap}>Best</Text></View>
-        </View>
-        {trend ? <Text style={styles.trendText}>Trend: {trend}</Text> : null}
+    <View style={styles.card}>
+      <Text style={styles.sectionLabel}>My Progress</Text>
+      <View style={styles.progSummary}>
+        <View style={styles.progBox}><Text style={styles.progNum}>{records.length}</Text><Text style={styles.progCap}>Practices</Text></View>
+        <View style={styles.progBox}><Text style={[styles.progNum, { color: colorFor(avg) }]}>{avg}%</Text><Text style={styles.progCap}>Average</Text></View>
+        <View style={styles.progBox}><Text style={[styles.progNum, { color: colorFor(best) }]}>{best}%</Text><Text style={styles.progCap}>Best</Text></View>
+      </View>
+      {trend ? <Text style={styles.trendText}>Trend: {trend}</Text> : null}
 
-        <Text style={styles.progLabel}>Last {last.length} practice{last.length === 1 ? '' : 's'} (score %)</Text>
-        <View style={styles.trendRow}>
-          {last.map((r) => {
-            const p = pctOf(r.score, r.total);
-            return (
-              <View key={r.id} style={styles.trendCol}>
-                <Text style={styles.trendPct}>{p}</Text>
-                <View style={[styles.trendBar, { height: Math.max(4, p * 0.7), backgroundColor: colorFor(p) }]} />
-              </View>
-            );
-          })}
-        </View>
-        <Text style={styles.progHint}>Oldest on the left, newest on the right</Text>
-
-        <Text style={styles.progLabel}>By level</Text>
-        {levelCodes.map((c) => <BarRow key={c} label={levelName(c)} right={levels[c].right} shown={levels[c].shown} />)}
-
-        {subjectCodes.length > 1 ? (
-          <>
-            <Text style={styles.progLabel}>By subject</Text>
-            {subjectCodes.map((c) => <BarRow key={c} label={subjectName(c)} right={subjects[c].right} shown={subjects[c].shown} />)}
-          </>
-        ) : null}
-
-        {topicNames.length > 0 ? (
-          <>
-            <Text style={styles.progLabel}>By topic (weakest first)</Text>
-            {topicsListed.map((c) => <BarRow key={c} wide label={c} right={topics[c].right} shown={topics[c].shown} />)}
-            {topicNames.length > TOPICS_SHOWN ? (
-              <TouchableOpacity onPress={() => setShowAllTopics((v) => !v)} style={styles.showMoreBtn}>
-                <Text style={styles.showMoreText}>{showAllTopics ? 'Show fewer topics' : `Show all topics (${topicNames.length})`}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </>
-        ) : null}
-
-        <Text style={styles.progLabel}>Recent practices</Text>
-        {listed.map((r) => {
+      <Text style={styles.progLabel}>Last {last.length} practice{last.length === 1 ? '' : 's'} (score %)</Text>
+      <View style={styles.trendRow}>
+        {last.map((r) => {
           const p = pctOf(r.score, r.total);
           return (
-            <View key={r.id} style={styles.recentRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.recentTitle}>{modeName(r.mode)} · {r.levelLabel}</Text>
-                <Text style={styles.recentSub}>
-                  {dateText(r.at)}{r.path && r.path.length > 0 ? `  ·  Levels: ${r.path.join(' → ')}` : ''}
-                </Text>
-              </View>
-              <View style={[styles.recentPill, { backgroundColor: colorFor(p) }]}>
-                <Text style={styles.recentPillText}>{r.score}/{r.total}</Text>
-              </View>
+            <View key={r.id} style={styles.trendCol}>
+              <Text style={styles.trendPct}>{p}</Text>
+              <View style={[styles.trendBar, { height: Math.max(4, p * 0.7), backgroundColor: colorFor(p) }]} />
             </View>
           );
         })}
-        {records.length > 5 ? (
-          <TouchableOpacity onPress={() => setShowAll((v) => !v)} style={styles.showMoreBtn}>
-            <Text style={styles.showMoreText}>{showAll ? 'Show fewer' : `Show more (${Math.min(records.length, 30)})`}</Text>
-          </TouchableOpacity>
-        ) : null}
       </View>
-    </>
+      <Text style={styles.progHint}>Oldest on the left, newest on the right</Text>
+
+      <Text style={styles.progLabel}>By level</Text>
+      {levelCodes.map((c) => <BarRow key={c} label={levelName(c)} right={levels[c].right} shown={levels[c].shown} />)}
+
+      {subjectCodes.length > 1 ? (
+        <>
+          <Text style={styles.progLabel}>By subject</Text>
+          {subjectCodes.map((c) => <BarRow key={c} label={subjectName(c)} right={subjects[c].right} shown={subjects[c].shown} />)}
+        </>
+      ) : null}
+
+      {topicNames.length > 0 ? (
+        <>
+          <Text style={styles.progLabel}>By topic (weakest first)</Text>
+          {topicsListed.map((c) => <BarRow key={c} wide label={c} right={topics[c].right} shown={topics[c].shown} />)}
+          {topicNames.length > TOPICS_SHOWN ? (
+            <TouchableOpacity onPress={() => setShowAllTopics((v) => !v)} style={styles.showMoreBtn}>
+              <Text style={styles.showMoreText}>{showAllTopics ? 'Show fewer topics' : `Show all topics (${topicNames.length})`}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </>
+      ) : null}
+
+      <Text style={styles.progLabel}>Recent practices</Text>
+      {listed.map((r) => {
+        const p = pctOf(r.score, r.total);
+        return (
+          <TouchableOpacity
+            key={r.id}
+            style={styles.recentRow}
+            activeOpacity={0.7}
+            onPress={() => onOpenRecord?.(String(r.id))}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.recentTitle}>{modeName(r.mode)} · {r.levelLabel}</Text>
+              <Text style={styles.recentSub}>
+                {dateText(r.at)}{r.path && r.path.length > 0 ? `  ·  Levels: ${r.path.join(' → ')}` : ''}
+              </Text>
+            </View>
+            <View style={[styles.recentPill, { backgroundColor: colorFor(p) }]}>
+              <Text style={styles.recentPillText}>{r.score}/{r.total}</Text>
+            </View>
+          </TouchableOpacity>
+        );
+      })}
+      {records.length > 5 ? (
+        <TouchableOpacity onPress={() => setShowAll((v) => !v)} style={styles.showMoreBtn}>
+          <Text style={styles.showMoreText}>{showAll ? 'Show fewer' : `Show more (${Math.min(records.length, 30)})`}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
   );
 }
 
@@ -358,8 +391,19 @@ const styles = StyleSheet.create({
   statCard: { flex: 1, backgroundColor: '#fff', borderRadius: 16, padding: 14, alignItems: 'center', gap: 4, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   statValue: { fontSize: 20, fontWeight: '800', color: '#1e293b' },
   statLabel: { fontSize: 11, color: '#64748b' },
-  sectionTitle: { fontSize: 13, fontWeight: '700', color: '#64748b', marginBottom: 10 },
-  card: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 20, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
+  // Groups a stack of cards/rows under one plain-text label (Account / Activity / More)
+  sectionHeader: { fontSize: 12, fontWeight: '800', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8, marginTop: 4 },
+  // The small uppercase label that sits INSIDE a content card (My Progress, Badges, Display name)
+  sectionLabel: { fontSize: 11, fontWeight: '800', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 },
+  // One tappable row: icon badge + title/subtitle + chevron. `navRowDanger` variant for Sign out.
+  navRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, padding: 14, marginBottom: 10, gap: 12, borderWidth: 1, borderColor: 'rgba(0,0,0,0.05)' },
+  navRowDanger: { marginTop: 10 },
+  navRowIcon: { width: 36, height: 36, backgroundColor: '#eef2ff', borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  navRowIconDanger: { backgroundColor: '#fee2e2' },
+  navRowTitle: { fontSize: 14, fontWeight: '700', color: '#1e293b' },
+  navRowTitleDanger: { color: '#ef4444' },
+  navRowSub: { fontSize: 11, color: '#94a3b8', marginTop: 2 },
+  card: { backgroundColor: '#fff', borderRadius: 16, padding: 16, marginBottom: 20, borderWidth: 1, borderColor: 'rgba(0,0,0,0.05)' },
   emptyText: { fontSize: 13, color: '#94a3b8' },
   badgesRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
   badgeItem: { alignItems: 'center', width: 64 },
@@ -370,10 +414,6 @@ const styles = StyleSheet.create({
   saveBtn: { backgroundColor: '#6366f1', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
   saveBtnDisabled: { backgroundColor: '#c7d2fe' },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  upgradeBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#6366f1', borderRadius: 14, paddingVertical: 14, marginBottom: 12 },
-  upgradeBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  signOutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1.5, borderColor: '#fee2e2', borderRadius: 14, paddingVertical: 14, backgroundColor: '#fff' },
-  signOutText: { color: '#ef4444', fontWeight: '700', fontSize: 15 },
 
   // My Progress
   progSummary: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
